@@ -1,12 +1,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use czkawka_core::common::image::{ImgResizeOptions, get_dynamic_image_from_path};
-use czkawka_core::re_exported::FirFilterType;
+use czkawka_core::common::image::{ImgResizeOptions, load_image_from_path};
+use czkawka_core::re_exported::{ColorType, Image as RustImage};
 use gdk4::gdk_pixbuf::{InterpType, Pixbuf};
 use gtk4::prelude::*;
 use gtk4::{Align, CheckButton, Orientation, Picture, ScrolledWindow, TreeIter, TreeModel, TreePath, Widget};
-use image::DynamicImage;
 use log::error;
 
 use crate::flg;
@@ -14,7 +13,7 @@ use crate::gtk_traits::WidgetTraits;
 use crate::gui_structs::common_tree_view::SubView;
 use crate::gui_structs::gui_data::GuiData;
 use crate::help_functions::{get_full_name_from_path_name, get_max_file_name};
-use crate::helpers::image_operations::{get_pixbuf_from_dynamic_image, resize_pixbuf_dimension};
+use crate::helpers::image_operations::{get_pixbuf_from_image, resize_pixbuf_dimension};
 use crate::helpers::list_store_operations::count_number_of_groups;
 use crate::notebook_info::NotebookObject;
 
@@ -384,18 +383,17 @@ fn generate_cache_for_results(vector_with_path: Vec<(String, String, TreePath)>,
         let small_img = Picture::new();
         let big_img = Picture::new();
 
-        let mut pixbuf = get_pixbuf_from_dynamic_image(DynamicImage::new_rgb8(1, 1)).expect("Failed to create pixbuf");
+        let mut pixbuf = get_pixbuf_from_image(RustImage::from_u8(1, 1, ColorType::Rgb, vec![0, 0, 0]).expect("Failed to create image"));
 
         if use_rust_loader {
-            match get_dynamic_image_from_path(
+            match load_image_from_path(
                 &full_path,
                 Some(ImgResizeOptions {
                     max_width: BIG_PREVIEW_SIZE as u32,
                     max_height: BIG_PREVIEW_SIZE as u32,
-                    filter: FirFilterType::Bilinear,
                 }),
             )
-            .and_then(|e| get_pixbuf_from_dynamic_image(e.image))
+            .map(|e| get_pixbuf_from_image(e.image))
             {
                 Ok(t) => {
                     pixbuf = t;

@@ -3,7 +3,7 @@ name = "czkawka_core"
 version = "12.0.2"
 authors = ["Rafał Mikrut <mikrutrafal@protonmail.com>"]
 edition = "2024"
-rust-version = "1.94.1"
+rust-version = "1.99.0"
 description = "Core of Czkawka app"
 license = "MIT"
 repository = "https://github.com/qarmin/czkawka"
@@ -21,19 +21,17 @@ indexmap = "2.14"
 directories-next = "2.0"
 
 # Needed by similar images
-image_hasher = { version = "3.1", features = ["fast_resize_unstable"] }
-image = { version = "0.25", default-features = false, features = ["bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp", "rayon"] }
+image_hasher = { path = "../../image_hasher", default-features = false, features = ["imgalifier"] }
 hamming-bitwise-fast = "1.1"
-fast_image_resize = { version = "6.1.0", features = ["image"] }
 
 # Needed by same music
 bitflags = "2.13"
-lofty = "0.25"
+lofty = "0.26"
 
 # Needed by broken files
 zip = { version = "9.4", features = ["aes-crypto", "bzip2", "deflate", "time"], default-features = false }
-lopdf = "0.47.0"
-sevenz-rust2 = "0.25.0"
+lopdf = "0.48.0"
+sevenz-rust2 = "0.27.0"
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 tar = { version = "0.4", default-features = false }
 ruzstd = "0.9"
@@ -75,21 +73,12 @@ i18n-embed-fl = "0.10"
 rust-embed = { version = "8.13", features = ["debug-embed"] }
 once_cell = "1.21"
 
-# Raw image files
-rawler = "0.8.0"
-jxl-oxide = { version = "0.12.6", features = ["image"] }
-
 # Checking for invalid extensions
 mime_guess = "2.0"
 infer = "0.22"
 
-# Pure-Rust HEIC/HEIF and AVIF decoders
-imgalifier-heif = { version = "0.1.0", features = ["image"] }
-imgalifier-avif = { version = "0.1.0", features = ["image"] }
-
-
-# EXIF data cleaning
-little_exif = "0.6.23"
+# Image decoding, resizing and EXIF editing (pure Rust)
+imgalifier = { path = "../../imgalifier", default-features = false, features = ["common", "farbfeld", "raw", "resize", "metadata"] }
 
 dunce = "1.0.5"
 
@@ -99,7 +88,7 @@ handsome_logger = "0.10"
 fun_time = { version = "0.3", features = ["log"] }
 itertools = "0.15"
 static_assertions = "1.1.0"
-file-rotate = "0.8.0"
+file-rotate = "0.9.0"
 
 open = "5.4"
 

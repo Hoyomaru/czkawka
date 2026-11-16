@@ -1,9 +1,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use czkawka_core::common::image::{ImgResizeOptions, check_if_can_display_image, get_dynamic_image_from_path};
+use czkawka_core::common::image::{ImgResizeOptions, check_if_can_display_image, load_image_from_path};
 use czkawka_core::common::traits::PrintResults;
-use czkawka_core::re_exported::FirFilterType;
 use czkawka_core::tools::bad_extensions::BadExtensions;
 use czkawka_core::tools::big_file::BigFile;
 use czkawka_core::tools::broken_files::BrokenFiles;
@@ -30,7 +29,7 @@ use crate::helpers::enums::{
     ColumnsBadExtensions, ColumnsBigFiles, ColumnsBrokenFiles, ColumnsDuplicates, ColumnsEmptyFiles, ColumnsEmptyFolders, ColumnsInvalidSymlinks, ColumnsSameMusic,
     ColumnsSimilarImages, ColumnsSimilarVideos, ColumnsTemporaryFiles,
 };
-use crate::helpers::image_operations::{get_pixbuf_from_dynamic_image, resize_pixbuf_dimension};
+use crate::helpers::image_operations::{get_pixbuf_from_image, resize_pixbuf_dimension};
 use crate::notebook_enums::NotebookMainEnum;
 use crate::notebook_info::{NOTEBOOKS_INFO, NotebookObject};
 use crate::opening_selecting_records::{opening_double_click_function, opening_enter_function_ported, opening_middle_mouse_function, select_function_header};
@@ -555,12 +554,11 @@ pub(crate) fn show_preview(
             }
 
             let mut pixbuf = if use_rust_preview {
-                let image = match get_dynamic_image_from_path(
+                let image = match load_image_from_path(
                     &file_name,
                     Some(ImgResizeOptions {
                         max_width: 1024,
                         max_height: 1024,
-                        filter: FirFilterType::Bilinear,
                     }),
                 ) {
                     Ok(t) => t.image,
@@ -570,13 +568,7 @@ pub(crate) fn show_preview(
                     }
                 };
 
-                match get_pixbuf_from_dynamic_image(image) {
-                    Ok(t) => t,
-                    Err(e) => {
-                        add_text_to_text_view(text_view_errors, &flg!("preview_image_opening_failure", name = file_name, reason = e));
-                        break 'dir;
-                    }
-                }
+                get_pixbuf_from_image(image)
             } else {
                 match Pixbuf::from_file(&file_name) {
                     Ok(pixbuf) => pixbuf,
