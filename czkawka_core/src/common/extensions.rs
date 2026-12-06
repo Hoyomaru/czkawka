@@ -2,7 +2,8 @@ use std::ffi::OsStr;
 
 use indexmap::IndexSet;
 
-use crate::common::consts::{AUDIO_FILES_TAGS_EXTENSIONS, IMAGE_EXTENSIONS, TEXT_FILES_EXTENSIONS, VIDEO_FILES_EXTENSIONS};
+use crate::common::consts::{AUDIO_FILES_TAGS_EXTENSIONS, TEXT_FILES_EXTENSIONS, VIDEO_FILES_EXTENSIONS};
+use crate::common::image_extensions::IMAGE_EXTENSIONS;
 use crate::flc;
 use crate::helpers::messages::Messages;
 

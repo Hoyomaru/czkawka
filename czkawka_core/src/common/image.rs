@@ -5,8 +5,8 @@ use imgalifier::ops::Filter;
 use imgalifier::{ColorType, Decode, Encode, Format, Image, Limits};
 use log::{error, trace};
 
-use crate::common::consts::{HEIC_EXTENSIONS, IMAGE_EXTENSIONS, RAW_IMAGE_EXTENSIONS};
 use crate::common::create_crash_message;
+use crate::common::image_extensions::IMAGE_EXTENSIONS;
 use crate::flc;
 
 const MAXIMUM_IMAGE_PIXELS: u32 = 2_000_000_000;
@@ -147,9 +147,7 @@ pub fn check_if_can_display_image(path: &str) -> bool {
         return false;
     };
     let extension_str = extension.to_string_lossy().to_lowercase();
-    let allowed_extensions = &[IMAGE_EXTENSIONS, RAW_IMAGE_EXTENSIONS, HEIC_EXTENSIONS].concat();
-
-    allowed_extensions.iter().any(|ext| &extension_str == ext)
+    IMAGE_EXTENSIONS.contains(&extension_str.as_str())
 }
 
 #[cfg(test)]
