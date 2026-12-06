@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use czkawka_core::common::image::{ImgResizeOptions, load_image_from_path};
 use czkawka_core::re_exported::{ColorType, Image as RustImage};
-use gdk4::gdk_pixbuf::{InterpType, Pixbuf};
+use gdk4::gdk_pixbuf::InterpType;
 use gtk4::prelude::*;
 use gtk4::{Align, CheckButton, Orientation, Picture, ScrolledWindow, TreeIter, TreeModel, TreePath, Widget};
 use log::error;
@@ -43,8 +43,6 @@ pub(crate) fn connect_button_compare(gui_data: &GuiData) {
     let image_compare_left = gui_data.compare_images.image_compare_left.clone();
     let image_compare_right = gui_data.compare_images.image_compare_right.clone();
 
-    let check_button_settings_use_rust_preview = gui_data.settings.check_button_settings_use_rust_preview.clone();
-
     window_compare.set_default_size(700, 700);
 
     button_compare.connect_clicked(move |_| {
@@ -80,7 +78,6 @@ pub(crate) fn connect_button_compare(gui_data: &GuiData) {
             &shared_using_for_preview,
             &button_go_previous_compare_group,
             &button_go_next_compare_group,
-            &check_button_settings_use_rust_preview,
         );
 
         window_compare.set_visible(true);
@@ -123,7 +120,6 @@ pub(crate) fn connect_button_compare(gui_data: &GuiData) {
     let image_compare_left = gui_data.compare_images.image_compare_left.clone();
     let image_compare_right = gui_data.compare_images.image_compare_right.clone();
 
-    let check_button_settings_use_rust_preview = gui_data.settings.check_button_settings_use_rust_preview.clone();
     let common_tree_views = gui_data.main_notebook.common_tree_views.clone();
 
     button_go_previous_compare_group.connect_clicked(move |button_go_previous_compare_group| {
@@ -159,7 +155,6 @@ pub(crate) fn connect_button_compare(gui_data: &GuiData) {
             &shared_using_for_preview,
             button_go_previous_compare_group,
             &button_go_next_compare_group,
-            &check_button_settings_use_rust_preview,
         );
     });
 
@@ -180,7 +175,6 @@ pub(crate) fn connect_button_compare(gui_data: &GuiData) {
     let image_compare_left = gui_data.compare_images.image_compare_left.clone();
     let image_compare_right = gui_data.compare_images.image_compare_right.clone();
 
-    let check_button_settings_use_rust_preview = gui_data.settings.check_button_settings_use_rust_preview.clone();
     let common_tree_views = gui_data.main_notebook.common_tree_views.clone();
 
     button_go_next_compare_group.connect_clicked(move |button_go_next_compare_group| {
@@ -216,7 +210,6 @@ pub(crate) fn connect_button_compare(gui_data: &GuiData) {
             &shared_using_for_preview,
             &button_go_previous_compare_group,
             button_go_next_compare_group,
-            &check_button_settings_use_rust_preview,
         );
     });
 
@@ -294,7 +287,6 @@ fn populate_groups_at_start(
     shared_using_for_preview: &Rc<RefCell<(Option<TreePath>, Option<TreePath>)>>,
     button_go_previous_compare_group: &gtk4::Button,
     button_go_next_compare_group: &gtk4::Button,
-    check_button_settings_use_rust_preview: &CheckButton,
 ) {
     if current_group == 1 {
         button_go_previous_compare_group.set_sensitive(false);
@@ -316,7 +308,7 @@ fn populate_groups_at_start(
     );
     *shared_current_path.borrow_mut() = Some(tree_path);
 
-    let cache_all_images = generate_cache_for_results(all_vec, check_button_settings_use_rust_preview.is_active());
+    let cache_all_images = generate_cache_for_results(all_vec);
 
     // This is safe, because cache have at least 2 results
     image_compare_left.set_paintable(cache_all_images[0].2.paintable().as_ref());
@@ -375,7 +367,7 @@ fn populate_groups_at_start(
     check_button_right_preview_text.set_active(is_active);
 }
 
-fn generate_cache_for_results(vector_with_path: Vec<(String, String, TreePath)>, use_rust_loader: bool) -> Vec<(String, String, Picture, Picture, TreePath)> {
+fn generate_cache_for_results(vector_with_path: Vec<(String, String, TreePath)>) -> Vec<(String, String, Picture, Picture, TreePath)> {
     // TODO use here threads,
     // For now threads cannot be used because Image and TreeIter cannot be used in threads
     let mut cache_all_images = Vec::new();
@@ -385,32 +377,17 @@ fn generate_cache_for_results(vector_with_path: Vec<(String, String, TreePath)>,
 
         let mut pixbuf = get_pixbuf_from_image(RustImage::from_u8(1, 1, ColorType::Rgb, vec![0, 0, 0]).expect("Failed to create image"));
 
-        if use_rust_loader {
-            match load_image_from_path(
-                &full_path,
-                Some(ImgResizeOptions {
-                    max_width: BIG_PREVIEW_SIZE as u32,
-                    max_height: BIG_PREVIEW_SIZE as u32,
-                }),
-            )
-            .map(|e| get_pixbuf_from_image(e.image))
-            {
-                Ok(t) => {
-                    pixbuf = t;
-                }
-                Err(e) => {
-                    error!("Failed to open image {full_path}, reason {e}");
-                }
-            }
-        } else {
-            match Pixbuf::from_file(&full_path) {
-                Ok(t) => {
-                    pixbuf = t;
-                }
-                Err(e) => {
-                    error!("Failed to open image {full_path}, reason {e}");
-                }
-            }
+        match load_image_from_path(
+            &full_path,
+            Some(ImgResizeOptions {
+                max_width: BIG_PREVIEW_SIZE as u32,
+                max_height: BIG_PREVIEW_SIZE as u32,
+            }),
+        )
+        .map(|e| get_pixbuf_from_image(e.image))
+        {
+            Ok(t) => pixbuf = t,
+            Err(e) => error!("Failed to open image {full_path}, reason {e}"),
         }
 
         #[expect(clippy::never_loop)]

@@ -1,6 +1,8 @@
 macro_rules! concat_extensions {
     ($($part:expr),+ $(,)?) => {{
         const LEN: usize = 0 $(+ $part.len())+;
+        // Indices are in bounds by construction of LEN, a mistake would be a compile error
+        #[expect(clippy::indexing_slicing)]
         const JOINED: [&str; LEN] = {
             let mut joined = [""; LEN];
             let mut position = 0;
