@@ -12,5 +12,5 @@ strum = { version = "0.28.0", features = ["strum_macros", "derive"] }
 image_hasher = { path = "../../../image_hasher", default-features = false, features = ["imgalifier"] }
 log = "0.4.25"
 os_info = "3.10.0"
-handsome_logger = "0.9.0"
+handsome_logger = "0.10"
 
