@@ -20,14 +20,15 @@ macro_rules! concat_extensions {
 }
 
 const STILL_IMAGES: &[&str] = &[
-    "jpg", "jpeg", "jpe", "jfif", "jif", "jfi", "png", "bmp", "dib", "tiff", "tif", "tga", "ff", "webp", "exr", "qoi", "jxl", "avif",
+    "jpg", "jpeg", "jpe", "jfif", "jif", "jfi", "png", "bmp", "dib", "tiff", "tif", "tga", "ff", "webp", "exr", "qoi", "jxl", "avif", "dds", "hdr", "ppm", "pgm", "pbm", "pnm",
+    "pam", "pfm",
 ];
 const HEIC: &[&str] = &["heif", "heifs", "heic", "heics", "avci", "avcs", "hif"];
 const RAW: &[&str] = &[
     "ari", "cr3", "cr2", "crw", "dng", "erf", "raf", "3fr", "kdc", "dcs", "dcr", "iiq", "mos", "mef", "mrw", "nef", "nrw", "orf", "rw2", "pef", "srw", "arw", "srf", "sr2",
 ];
 // Icons and animations: their frames mix up similarity results
-const ICONS_AND_ANIMATIONS: &[&str] = &["gif", "ico"];
+const ICONS_AND_ANIMATIONS: &[&str] = &["gif", "apng", "avifs", "ico", "cur"];
 const BROKEN_CHECK_ONLY: &[&str] = &["pnz"];
 
 /// Everything that can be decoded and displayed

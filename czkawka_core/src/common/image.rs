@@ -224,6 +224,15 @@ mod tests {
     }
 
     #[test]
+    fn test_loading_netpbm_file() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("tiny.ppm");
+        std::fs::write(&path, [b"P6\n2 1\n255\n".as_slice(), &[255, 0, 0, 0, 255, 0]].concat()).unwrap();
+        let loaded = load_image_from_path(path.to_str().unwrap(), None).unwrap();
+        assert_eq!((loaded.image.width(), loaded.image.height()), (2, 1));
+    }
+
+    #[test]
     fn test_error_handling() {
         load_image_from_path("nonexistent.jpg", None).unwrap_err();
         check_image_decodes_strictly("nonexistent.jpg").unwrap_err();
