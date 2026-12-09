@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::time::Instant;
 use std::{mem, thread};
 
@@ -13,7 +13,7 @@ use crate::common::cache::{CACHE_DUPLICATE_PREHASH_VERSION, CACHE_DUPLICATE_VERS
 use crate::common::dir_traversal::{DirTraversalBuilder, DirTraversalResult};
 use crate::common::model::{CheckingMethod, FileEntry, HashType, ToolType, WorkContinueStatus};
 use crate::common::progress_data::{CacheLoadPhase, DuplicateStage, ProgressData, ToolStage};
-use crate::common::progress_stop_handler::{check_if_stop_received, prepare_thread_handler_common};
+use crate::common::progress_stop_handler::{ProgressThreadHandler, check_if_stop_received, prepare_thread_handler_common};
 use crate::common::tool_data::{CommonData, CommonToolData};
 use crate::common::traits::ResultEntry;
 use crate::tools::duplicate::{
@@ -394,37 +394,16 @@ impl DuplicateFinder {
         // Convert to vector to be able to use with_max_len method from rayon
         let non_cached_files_to_check: Vec<(u64, Vec<DuplicateEntry>)> = non_cached_files_to_check.into_iter().collect();
 
-        debug!("Starting calculating prehash");
-        #[expect(clippy::type_complexity)]
-        let pre_hash_results: Vec<(u64, BTreeMap<String, Vec<DuplicateEntry>>, Vec<String>)> = non_cached_files_to_check
-            .into_par_iter()
-            .with_max_len(3) // Vectors and BTreeMaps for really big inputs, leave some jobs to 0 thread, to avoid that I minimized max tasks for each thread to 3, which improved performance
-            .map(|(size, vec_file_entry)| {
-                let mut hashmap_with_hash: BTreeMap<String, Vec<DuplicateEntry>> = Default::default();
-                let mut errors: Vec<String> = Vec::new();
-
-                THREAD_BUFFER.with_borrow_mut(|buffer| {
-                    for mut file_entry in vec_file_entry {
-                        if check_if_stop_received(stop_flag) {
-                            return None;
-                        }
-                        match hash_calculation_limit(buffer, &file_entry, check_type, PREHASHING_BUFFER_SIZE, progress_handler.size_counter()) {
-                            Ok(hash_string) => {
-                                file_entry.hash = hash_string.clone();
-                                hashmap_with_hash.entry(hash_string).or_default().push(file_entry);
-                            }
-                            Err(s) => errors.push(s),
-                        }
-                        progress_handler.increase_items(1);
-                    }
-
-                    Some(())
-                })?;
-
-                Some((size, hashmap_with_hash, errors))
-            })
-            .while_some()
-            .collect();
+        // Reading head and tail is pure latency on a share: more reads in flight than CPU threads.
+        let latency_io_threads = crate::common::threads::get_latency_io_threads();
+        debug!("Starting calculating prehash with {latency_io_threads} concurrent reads");
+        let pre_hash_results = hash_files_per_file(
+            non_cached_files_to_check,
+            latency_io_threads,
+            stop_flag,
+            &progress_handler,
+            |buffer, file_entry, size_counter| hash_calculation_limit(buffer, file_entry, check_type, PREHASHING_BUFFER_SIZE, size_counter).map(Some),
+        );
 
         debug!("Completed calculating prehash");
 
@@ -571,36 +550,23 @@ impl DuplicateFinder {
             "Starting full hashing of {} files",
             non_cached_files_to_check.iter().map(|(_size, v)| v.len() as u64).sum::<u64>()
         );
-        let mut full_hash_results: Vec<(u64, BTreeMap<String, Vec<DuplicateEntry>>, Vec<String>)> = non_cached_files_to_check
-            .into_par_iter()
-            .with_max_len(3)
-            .map(|(size, vec_file_entry)| {
-                let mut hashmap_with_hash: BTreeMap<String, Vec<DuplicateEntry>> = Default::default();
-                let mut errors: Vec<String> = Vec::new();
-
-                THREAD_BUFFER.with_borrow_mut(|buffer| {
-                    for mut file_entry in vec_file_entry {
-                        if check_if_stop_received(stop_flag) {
-                            return None;
-                        }
-
-                        match hash_calculation(buffer, &file_entry, check_type, progress_handler.size_counter(), stop_flag) {
-                            Ok(hash_string) => {
-                                let hash_string = hash_string?;
-                                file_entry.hash = hash_string.clone();
-                                hashmap_with_hash.entry(hash_string).or_default().push(file_entry);
-                            }
-                            Err(s) => errors.push(s),
-                        }
-                        progress_handler.increase_items(1);
-                    }
-                    Some(())
-                })?;
-
-                Some((size, hashmap_with_hash, errors))
-            })
-            .while_some()
-            .collect();
+        // Large files stream whole files and are bandwidth-bound: a NAS/HDD delivers more total
+        // throughput to a few concurrent streams than to one per CPU thread, so they get a small
+        // pool. Small files are latency-bound and get many reads in flight.
+        let hash_io_threads = crate::common::threads::get_hash_io_threads();
+        let latency_io_threads = crate::common::threads::get_latency_io_threads();
+        let large_file_bytes = crate::common::threads::get_hash_io_large_file_bytes();
+        let (large_files, small_files): (Vec<_>, Vec<_>) = non_cached_files_to_check.into_iter().partition(|(size, _)| *size >= large_file_bytes);
+        debug!(
+            "Full hashing: {} size groups below {large_file_bytes} bytes with {latency_io_threads} concurrent reads, {} larger ones with {hash_io_threads}",
+            small_files.len(),
+            large_files.len()
+        );
+        let hash_full = |buffer: &mut [u8], file_entry: &DuplicateEntry, size_counter: &Arc<AtomicU64>| hash_calculation(buffer, file_entry, check_type, size_counter, stop_flag);
+        let mut full_hash_results = hash_files_per_file(small_files, latency_io_threads, stop_flag, &progress_handler, hash_full);
+        if !check_if_stop_received(stop_flag) && !large_files.is_empty() {
+            full_hash_results.extend(hash_files_per_file(large_files, hash_io_threads, stop_flag, &progress_handler, hash_full));
+        }
         debug!("Finished full hashing");
 
         // Even if clicked stop, save items to cache and show results
@@ -705,4 +671,50 @@ pub fn get_duplicate_cache_file(type_of_hash: HashType, is_prehash: bool) -> Str
     } else {
         format!("cache_duplicates_{type_of_hash:?}_{CACHE_DUPLICATE_VERSION}.bin")
     }
+}
+
+type HashResults = Vec<(u64, BTreeMap<String, Vec<DuplicateEntry>>, Vec<String>)>;
+
+/// Hashes on a dedicated pool of `threads` threads, one task per FILE rather than per size
+/// group: a group can hold hundreds of same-sized small files, and hashing a group on one
+/// thread serializes hundreds of network round trips. Results are regrouped by size.
+/// `hash` returns `Ok(None)` when it was stopped.
+fn hash_files_per_file(
+    groups: Vec<(u64, Vec<DuplicateEntry>)>,
+    threads: usize,
+    stop_flag: &Arc<AtomicBool>,
+    progress_handler: &ProgressThreadHandler,
+    hash: impl Fn(&mut [u8], &DuplicateEntry, &Arc<AtomicU64>) -> Result<Option<String>, String> + Sync + Send,
+) -> HashResults {
+    let files: Vec<(u64, DuplicateEntry)> = groups.into_iter().flat_map(|(size, entries)| entries.into_iter().map(move |entry| (size, entry))).collect();
+    let hashed: Vec<(u64, Result<DuplicateEntry, String>)> = crate::common::threads::run_in_pool(threads, || {
+        files
+            .into_par_iter()
+            .map(|(size, mut file_entry)| {
+                if check_if_stop_received(stop_flag) {
+                    return None;
+                }
+                let result = THREAD_BUFFER.with_borrow_mut(|buffer| hash(&mut buffer[..], &file_entry, progress_handler.size_counter()));
+                progress_handler.increase_items(1);
+                match result {
+                    Ok(Some(hash_string)) => {
+                        file_entry.hash = hash_string;
+                        Some((size, Ok(file_entry)))
+                    }
+                    Ok(None) => None,
+                    Err(e) => Some((size, Err(e))),
+                }
+            })
+            .while_some()
+            .collect()
+    });
+    let mut grouped: BTreeMap<u64, (BTreeMap<String, Vec<DuplicateEntry>>, Vec<String>)> = BTreeMap::new();
+    for (size, result) in hashed {
+        let (by_hash, errors) = grouped.entry(size).or_default();
+        match result {
+            Ok(file_entry) => by_hash.entry(file_entry.hash.clone()).or_default().push(file_entry),
+            Err(e) => errors.push(e),
+        }
+    }
+    grouped.into_iter().map(|(size, (by_hash, errors))| (size, by_hash, errors)).collect()
 }
