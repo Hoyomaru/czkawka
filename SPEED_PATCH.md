@@ -19,7 +19,8 @@ It helps on storage that gets slower in total when many files are streamed at on
 
 `krokiet/src/set_initial_gui_info.rs` - since Slint 1.19 a combo box looks its text up in its items when it is shown.
 Krokiet kept that text in English after switching to another language, so opening the options of a tool cleared the
-selection, and the next scan (or switching tools) crashed with "index out of bounds". Not reported upstream yet.
+selection, and the next scan (or switching tools) crashed with "index out of bounds". Upstream fix (a different
+change, drop this one when it is merged): https://github.com/qarmin/czkawka/pull/2215
 
 ## Environment variables (optional, no rebuild needed)
 
