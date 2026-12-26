@@ -1,7 +1,7 @@
 # Speed patch: hash I/O parallelism
 
-Branch `speed-hash-parallel-v2` is a personal build of [qarmin/czkawka](https://github.com/qarmin/czkawka)
-master `69f2ea7` (2026-12-14, after 12.0.2) that tunes how many files are read at once while hashing in the duplicate finder.
+Branch `speed-hash-parallel-v4` is a personal build of [qarmin/czkawka](https://github.com/qarmin/czkawka)
+master `325c587` (2026-12-24, after 12.0.2) that tunes how many files are read at once while hashing in the duplicate finder.
 It helps on storage that gets slower in total when many files are streamed at once (NAS, HDD).
 
 ## Changes (`czkawka_core`)
@@ -15,6 +15,12 @@ It helps on storage that gets slower in total when many files are streamed at on
   - prehash and full hash are scheduled per file instead of per size group (`hash_files_per_file()`)
   - files of 8 MB or more are read 2 at a time, smaller ones 32 at a time
 
+## Also included: a Krokiet fix
+
+`krokiet/src/set_initial_gui_info.rs` - since Slint 1.19 a combo box looks its text up in its items when it is shown.
+Krokiet kept that text in English after switching to another language, so opening the options of a tool cleared the
+selection, and the next scan (or switching tools) crashed with "index out of bounds". Not reported upstream yet.
+
 ## Environment variables (optional, no rebuild needed)
 
 | Variable | Default | Meaning |
@@ -26,7 +32,7 @@ It helps on storage that gets slower in total when many files are streamed at on
 ## Build
 
 ```powershell
-git clone -b speed-hash-parallel-v2 https://github.com/Hoyomaru/czkawka.git; cd czkawka
+git clone -b speed-hash-parallel-v4 https://github.com/Hoyomaru/czkawka.git; cd czkawka
 
 # GUI (krokiet): default release profile
 cargo build --release -p krokiet
@@ -49,6 +55,8 @@ These numbers were measured on the earlier base `9945e35` (branch `speed-hash-pa
 On `69f2ea7` the patch was ported unchanged (the conflicts were formatting only) and `dup` output
 was checked to be byte-identical to unpatched upstream on a synthetic set (242 files, BLAKE3 / CRC32 / XXH3);
 speed was not re-measured.
+On `325c587` it applied without conflicts, and `dup` output is byte-identical to the previous build (base `65cfd4f`)
+on another synthetic set (368 files, the same three hashes).
 
 Host: i5-13500 / 32 GB / NAS (TrueNAS, SMB, 5GbE)
 
