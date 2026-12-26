@@ -186,6 +186,20 @@ async fn fixed_mode_drag_resizes_one_column(app: &MainWindow) {
     assert_eq!(after[2..], before[2..], "other columns changed");
 }
 
+fn combo_box_keeps_its_selection_after_a_language_change(app: &MainWindow) {
+    let settings = app.global::<Settings>();
+    settings.set_duplicates_sub_check_method_index(2);
+    settings.set_duplicates_sub_check_method_value("Text in the previous language".into());
+
+    crate::set_initial_gui_info::apply_combo_box_translations(app);
+    app.invoke_shot_open("tool_settings".into());
+
+    let selected = settings.get_duplicates_sub_check_method().row_data(2).unwrap();
+    assert_eq!(settings.get_duplicates_sub_check_method_index(), 2);
+    assert_eq!(settings.get_duplicates_sub_check_method_value(), selected);
+    app.invoke_shot_close();
+}
+
 #[test]
 fn table_view_scenarios() {
     i_slint_backend_testing::init_integration_test_with_system_time();
@@ -196,6 +210,7 @@ fn table_view_scenarios() {
         ctrl_drag_squeezes_columns_proportionally(&app).await;
         middle_click_locks_column_width_in_fill_mode(&app).await;
         fixed_mode_drag_resizes_one_column(&app).await;
+        combo_box_keeps_its_selection_after_a_language_change(&app);
         slint::quit_event_loop().unwrap();
     })
     .unwrap();
