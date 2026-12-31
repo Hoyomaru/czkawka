@@ -117,6 +117,18 @@ pub fn column(tool: Tool, wanted: Column) -> Option<usize> {
     tool.columns().iter().position(|(column, _)| *column == wanted)
 }
 
+/// The column with the name of the item, whatever `tool` calls it. Without it a path would end at the parent folder,
+/// and an action would work on that one.
+pub fn name_column(tool: Tool) -> Option<usize> {
+    let wanted = [Column::FileName, Column::FolderName, Column::SymlinkName];
+    wanted.into_iter().find_map(|name| column(tool, name))
+}
+
+/// The column with the folder the item is in, whatever `tool` calls it.
+pub fn folder_column(tool: Tool) -> Option<usize> {
+    column(tool, Column::Path).or_else(|| column(tool, Column::SymlinkFolder))
+}
+
 pub fn value(row: &Row, at: Option<usize>) -> std::borrow::Cow<'_, str> {
     at.map_or(std::borrow::Cow::Borrowed(""), |index| row.value(index))
 }
@@ -145,9 +157,9 @@ fn size_of(tool: Tool, row: &Row) -> u64 {
 pub fn full_path(tool: Tool, row: &Row) -> String {
     format!(
         "{}{}{}",
-        value(row, column(tool, Column::Path)),
+        value(row, folder_column(tool)),
         std::path::MAIN_SEPARATOR,
-        value(row, column(tool, Column::FileName))
+        value(row, name_column(tool))
     )
 }
 
@@ -167,8 +179,8 @@ fn pick<K>(members: &[Row], key: impl Fn(&Row) -> K, better: impl Fn(&K, &K) -> 
 pub fn select(tool: Tool, rows: &mut [Row], mode: SelectMode) {
     let path = |row: &Row| {
         (
-            value(row, column(tool, Column::Path)).len(),
-            value(row, column(tool, Column::FileName)).len(),
+            value(row, folder_column(tool)).len(),
+            value(row, name_column(tool)).len(),
         )
     };
     let size = |row: &Row| size_of(tool, row);

@@ -11,7 +11,7 @@ use zelazo::{
 use crate::{
     Krokiet, Msg, Popup,
     confirm::{DIALOG_BORDER_WIDTH, frame_sized},
-    data::{Column, Row, Values},
+    data::{Row, Values},
     selection,
     widgets::{
         controls::{accent_button, button_in, focus_line, style, text},
@@ -61,8 +61,8 @@ pub fn problem(folder: &str, old_name: &str, draft: &str) -> Option<Problem> {
 pub fn view(app: &Krokiet, cx: &ViewCx, row: usize) -> Element<Msg> {
     let tool = app.tool;
     let current = app.rows().get(row).cloned().unwrap_or_else(Row::header);
-    let folder = selection::value(&current, selection::column(tool, Column::Path)).into_owned();
-    let old_name = selection::value(&current, selection::column(tool, Column::FileName)).into_owned();
+    let folder = selection::value(&current, selection::folder_column(tool)).into_owned();
+    let old_name = selection::value(&current, selection::name_column(tool)).into_owned();
     let found = problem(&folder, &old_name, &app.manual_draft);
     let input = text_area(cx, INPUT_KEY, "New name", app.manual_draft.clone())
         .look(FieldLook {
@@ -110,7 +110,7 @@ impl Krokiet {
             self.messages.push("Rename: this row cannot be renamed".to_owned());
             return;
         }
-        self.manual_draft = selection::value(row, selection::column(tool, Column::FileName)).into_owned();
+        self.manual_draft = selection::value(row, selection::name_column(tool)).into_owned();
         self.popup = Some(Popup::RenameFile(index));
     }
 
@@ -121,8 +121,8 @@ impl Krokiet {
         let Some(row) = self.rows().get(index).cloned() else {
             return Task::none();
         };
-        let folder = selection::value(&row, selection::column(tool, Column::Path)).into_owned();
-        let old_name = selection::value(&row, selection::column(tool, Column::FileName)).into_owned();
+        let folder = selection::value(&row, selection::folder_column(tool)).into_owned();
+        let old_name = selection::value(&row, selection::name_column(tool)).into_owned();
         if let Some(found) = problem(&folder, &old_name, &new_name) {
             self.messages.push(found.warning().to_owned());
             return Task::none();
@@ -136,7 +136,7 @@ impl Krokiet {
             ));
             return Task::none();
         }
-        if let Some(column) = selection::column(tool, Column::FileName)
+        if let Some(column) = selection::name_column(tool)
             && let Some(Row {
                 values: Values::Text(values),
                 ..

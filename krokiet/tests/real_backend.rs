@@ -152,6 +152,44 @@ fn delete_removes_the_checked_file_from_the_disk_and_from_the_list() {
 }
 
 #[test]
+fn delete_removes_the_checked_empty_folder_and_not_its_parent() {
+    let root = directory("delete_folder");
+    let doomed = root.join("parent").join("doomed");
+    let kept = root.join("parent").join("kept.txt");
+    fs::create_dir_all(doomed.join("inner")).unwrap();
+    fs::write(&kept, b"text").unwrap();
+    let mut h = harness(app_over(&root, Tool::EmptyFolders), (1100, 760));
+    h.click("scan").unwrap();
+    assert!(h.wait_until(Duration::from_secs(30), |app| app.scanning().is_none()));
+    assert_eq!(h.app().rows().len(), 1);
+    assert_eq!(
+        krokiet::selection::full_path(Tool::EmptyFolders, &h.app().rows()[0]),
+        doomed.to_string_lossy()
+    );
+    h.click("results-empty_folders-row-0-checkbox").unwrap();
+    h.click("delete").unwrap();
+    h.click("dialog-ok").unwrap();
+    assert!(
+        h.wait_until(Duration::from_secs(30), |app| app.rows().is_empty()),
+        "{:?}",
+        h.app().messages
+    );
+    assert!(!doomed.exists(), "the empty folder is gone");
+    assert!(kept.exists(), "the parent and its file stay");
+    assert!(h.app().messages.is_empty(), "{:?}", h.app().messages);
+}
+
+#[test]
+fn every_tool_has_name_and_folder_columns_so_actions_get_the_item_itself() {
+    for tool in Tool::ALL {
+        if tool != Tool::DiskUsage {
+            assert!(krokiet::selection::name_column(tool).is_some(), "{tool:?}");
+            assert!(krokiet::selection::folder_column(tool).is_some(), "{tool:?}");
+        }
+    }
+}
+
+#[test]
 fn the_mock_never_touches_the_disk() {
     let root = directory("mock");
     let file = root.join("file.txt");

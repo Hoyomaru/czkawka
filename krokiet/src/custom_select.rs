@@ -182,8 +182,9 @@ fn filter_order(tool: Tool) -> Vec<Option<usize>> {
 fn full_path(row: &Row, tool: Tool) -> String {
     let columns = tool.columns();
     let at = |wanted: &[Column]| columns.iter().position(|(column, _)| wanted.contains(column));
-    let name = at(&[Column::FileName, Column::FolderName]).map_or(Cow::Borrowed(""), |index| row.value(index));
-    let path = at(&[Column::Path]).map_or(Cow::Borrowed(""), |index| row.value(index));
+    let name = at(&[Column::FileName, Column::FolderName, Column::SymlinkName])
+        .map_or(Cow::Borrowed(""), |index| row.value(index));
+    let path = at(&[Column::Path, Column::SymlinkFolder]).map_or(Cow::Borrowed(""), |index| row.value(index));
     if path.is_empty() {
         name.into_owned()
     } else {

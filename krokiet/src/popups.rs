@@ -181,8 +181,8 @@ impl crate::Krokiet {
         let Some(row) = self.rows().get(index).cloned() else {
             return Task::none();
         };
-        let folder = selection::value(&row, selection::column(tool, crate::data::Column::Path)).into_owned();
-        let path_column = selection::column(tool, crate::data::Column::Path);
+        let folder = selection::value(&row, selection::folder_column(tool)).into_owned();
+        let path_column = selection::folder_column(tool);
         let path_of = |other: &crate::data::Row| selection::value(other, path_column).into_owned();
         let grouped = tool.has_groups();
         if row.header
@@ -218,10 +218,7 @@ impl crate::Krokiet {
                 }
             }
             ContextAction::CopyName => {
-                return Task::copy_to_clipboard(selection::value(
-                    &row,
-                    selection::column(tool, crate::data::Column::FileName),
-                ));
+                return Task::copy_to_clipboard(selection::value(&row, selection::name_column(tool)));
             }
             ContextAction::CopyFolder => return Task::copy_to_clipboard(folder),
             ContextAction::CopyPath => return Task::copy_to_clipboard(selection::full_path(tool, &row)),
