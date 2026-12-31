@@ -1,7 +1,7 @@
 # Speed patch: hash I/O parallelism
 
-Branch `speed-hash-parallel-v4` is a personal build of [qarmin/czkawka](https://github.com/qarmin/czkawka)
-master `325c587` (2026-12-24, after 12.0.2) that tunes how many files are read at once while hashing in the duplicate finder.
+Branch `speed-hash-parallel` is a personal build of [qarmin/czkawka](https://github.com/qarmin/czkawka)
+master `08fe47e` (2026-12-30, after 12.0.2) that tunes how many files are read at once while hashing in the duplicate finder.
 It helps on storage that gets slower in total when many files are streamed at once (NAS, HDD).
 
 ## Changes (`czkawka_core`)
@@ -15,13 +15,6 @@ It helps on storage that gets slower in total when many files are streamed at on
   - prehash and full hash are scheduled per file instead of per size group (`hash_files_per_file()`)
   - files of 8 MB or more are read 2 at a time, smaller ones 32 at a time
 
-## Also included: a Krokiet fix
-
-`krokiet/src/set_initial_gui_info.rs` - since Slint 1.19 a combo box looks its text up in its items when it is shown.
-Krokiet kept that text in English after switching to another language, so opening the options of a tool cleared the
-selection, and the next scan (or switching tools) crashed with "index out of bounds". Upstream fix (a different
-change, drop this one when it is merged): https://github.com/qarmin/czkawka/pull/2215
-
 ## Environment variables (optional, no rebuild needed)
 
 | Variable | Default | Meaning |
@@ -33,7 +26,7 @@ change, drop this one when it is merged): https://github.com/qarmin/czkawka/pull
 ## Build
 
 ```powershell
-git clone -b speed-hash-parallel-v4 https://github.com/Hoyomaru/czkawka.git; cd czkawka
+git clone -b speed-hash-parallel https://github.com/Hoyomaru/czkawka.git; cd czkawka
 
 # GUI (krokiet): default release profile
 cargo build --release -p krokiet
@@ -45,10 +38,10 @@ $env:RUSTFLAGS = '-C target-cpu=native'   # binary only runs on CPUs like the bu
 cargo build --release -p czkawka_cli --target-dir target-c3
 ```
 
-Note: building krokiet with the LTO settings above makes it crash at startup with a stack overflow
-(0xC00000FD), because startup code no longer fits in the main thread stack. Use the default profile for krokiet.
+Note: with the old Slint krokiet the LTO settings above caused a stack overflow at startup (0xC00000FD).
+This was not tried again with the current zelazo krokiet; use the default profile for it.
 
-When upstream moves on, rebase this branch onto the new `upstream/master`.
+When upstream moves on, merge the new `upstream/master` into this branch.
 
 ## Benchmarks
 
@@ -58,6 +51,8 @@ was checked to be byte-identical to unpatched upstream on a synthetic set (242 f
 speed was not re-measured.
 On `325c587` it applied without conflicts, and `dup` output is byte-identical to the previous build (base `65cfd4f`)
 on another synthetic set (368 files, the same three hashes).
+On `08fe47e` only an import line conflicted, and `dup` output is byte-identical to the previous build (base `325c587`)
+on a synthetic set (231 files, the same three hashes).
 
 Host: i5-13500 / 32 GB / NAS (TrueNAS, SMB, 5GbE)
 
