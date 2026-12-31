@@ -501,6 +501,34 @@ fn test_move_cached_entries_keeps_non_video_entries_cached_when_video_modes_enab
     );
 }
 
+#[test]
+fn test_cached_trailing_data_errors_are_checked_again() {
+    let entry = |name: &str, error: &str| {
+        (
+            name.to_string(),
+            make_broken_entry(name, &[(CheckedTypesSingle::Image, Some(error))]),
+        )
+    };
+    let mut records_already_cached = BTreeMap::from([
+        entry("eoi.jpg", "jpeg: corrupt or invalid data: data after EOI"),
+        entry("iend.png", "png: corrupt or invalid data: data after IEND"),
+        entry("cut.jpg", "jpeg: corrupt or invalid data: missing EOI marker"),
+    ]);
+    let mut non_cached_files_to_check = BTreeMap::new();
+
+    BrokenFiles::move_cached_entries_missing_required_checks(
+        &mut records_already_cached,
+        &mut non_cached_files_to_check,
+        CheckedTypes::IMAGE,
+    );
+
+    assert_eq!(records_already_cached.keys().collect::<Vec<_>>(), ["cut.jpg"]);
+    assert_eq!(
+        non_cached_files_to_check.keys().collect::<Vec<_>>(),
+        ["eoi.jpg", "iend.png"]
+    );
+}
+
 fn get_heif_images_path() -> std::path::PathBuf {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("test_resources")

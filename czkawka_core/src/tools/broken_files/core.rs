@@ -388,6 +388,14 @@ impl BrokenFiles {
                 && !file_entry.errors.contains_key(&CheckedTypesSingle::VideoFull))
     }
 
+    /// Older versions reported unknown data behind a complete JPEG or PNG as damage.
+    pub(crate) fn has_outdated_trailing_data_error(file_entry: &BrokenEntry) -> bool {
+        matches!(
+            file_entry.errors.get(&CheckedTypesSingle::Image),
+            Some(Some(error)) if error.ends_with("data after EOI") || error.ends_with("data after IEND")
+        )
+    }
+
     pub(crate) fn move_cached_entries_missing_required_checks(
         records_already_cached: &mut BTreeMap<String, BrokenEntry>,
         non_cached_files_to_check: &mut BTreeMap<String, BrokenEntry>,
@@ -395,7 +403,10 @@ impl BrokenFiles {
     ) {
         let keys_to_recheck: Vec<String> = records_already_cached
             .iter()
-            .filter(|(_, file_entry)| Self::video_entry_missing_required_checks(file_entry, checked_types))
+            .filter(|(_, file_entry)| {
+                Self::video_entry_missing_required_checks(file_entry, checked_types)
+                    || Self::has_outdated_trailing_data_error(file_entry)
+            })
             .map(|(path, _)| path.clone())
             .collect();
 

@@ -1,6 +1,6 @@
 use std::{panic, path::Path};
 
-use imagia::{ColorType, Decode, Encode, Format, Image, Limits, ops::Filter};
+use imagia::{ColorType, Decode, Encode, ErrorKind, Format, Image, Limits, ops::Filter};
 use log::{error, trace};
 
 use crate::{
@@ -70,7 +70,7 @@ fn read_image_file(path: &str) -> Result<Vec<u8>, String> {
     imagia::read_file(path, MAXIMUM_IMAGE_FILE_SIZE).map_err(|e| e.to_string())
 }
 
-fn decode_bytes(bytes: &[u8], path: &Path, strict: bool) -> Result<Image, String> {
+fn decode_bytes(bytes: &[u8], path: &Path, strict: bool) -> Result<Image, imagia::Error> {
     let mut decode = Decode::new(bytes)
         .limits(decode_limits())
         .threads(1)
@@ -80,7 +80,29 @@ fn decode_bytes(bytes: &[u8], path: &Path, strict: bool) -> Result<Image, String
     if let Some(format) = format_of(bytes, path) {
         decode = decode.format(format);
     }
-    decode.run().map_err(|e| e.to_string())
+    decode.run()
+}
+
+/// The JPEG or PNG picture at the start of `bytes`, without the unknown data that follows it.
+fn without_trailing_data(bytes: &[u8]) -> Option<&[u8]> {
+    let format = Format::detect(bytes)?;
+    let terminator: &[u8] = match format {
+        Format::Jpeg => &[0xFF, 0xD9],
+        Format::Png => b"IEND\xAE\x42\x60\x82",
+        _ => return None,
+    };
+    // The terminator may also occur earlier, e.g. in an EXIF thumbnail, but a picture cut there does not pass the checks
+    bytes
+        .windows(terminator.len())
+        .enumerate()
+        .filter(|(_, window)| *window == terminator)
+        .filter_map(|(at, _)| bytes.get(..at + terminator.len()))
+        .find(|picture| {
+            Decode::new(picture)
+                .format(format)
+                .anomalies()
+                .is_ok_and(|anomalies| anomalies.is_empty())
+        })
 }
 
 fn check_image_size(image: &Image, path: &str) -> Result<(), String> {
@@ -111,7 +133,7 @@ fn load_image(path: &str, opts: Option<ImgResizeOptions>) -> Result<LoadedImage,
     }
 
     let bytes = read_image_file(path)?;
-    let image = decode_bytes(&bytes, Path::new(path), false)?;
+    let image = decode_bytes(&bytes, Path::new(path), false).map_err(|e| e.to_string())?;
     check_image_size(&image, path)?;
     Ok(LoadedImage {
         original_width: image.width(),
@@ -132,10 +154,19 @@ pub fn load_image_from_path(path: &str, opts: Option<ImgResizeOptions>) -> Resul
 }
 
 /// Fails on everything the decoders normally tolerate (cut data, bad checksums, trailing garbage).
+/// Unknown data behind a complete JPEG or PNG is accepted, but the picture in front of it is still checked.
 pub fn check_image_decodes_strictly(path: &str) -> Result<(), String> {
     panic::catch_unwind(|| {
         let bytes = read_image_file(path)?;
-        let image = decode_bytes(&bytes, Path::new(path), true)?;
+        let image = decode_bytes(&bytes, Path::new(path), true)
+            .or_else(|e| match e.kind() {
+                // The strict checks stop at this error before decoding, so the picture itself was not checked yet
+                ErrorKind::TrailingData => {
+                    without_trailing_data(&bytes).map_or(Err(e), |picture| decode_bytes(picture, Path::new(path), true))
+                }
+                _ => Err(e),
+            })
+            .map_err(|e| e.to_string())?;
         if image.width() == 0 || image.height() == 0 {
             return Err("Image has zero width or height".to_string());
         }
@@ -232,6 +263,72 @@ mod tests {
         let truncated = dir.path().join("truncated.jpg");
         std::fs::write(&truncated, bytes).unwrap();
         check_image_decodes_strictly(&truncated.to_string_lossy()).unwrap_err();
+    }
+
+    fn strict_check_of(name: &str, bytes: &[u8]) -> Result<(), String> {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        check_image_decodes_strictly(&path.to_string_lossy())
+    }
+
+    #[test]
+    fn test_strict_check_accepts_data_after_complete_jpeg_and_png() {
+        let trailing = b"unknown data \xFF\xD9 behind the picture".as_slice();
+        for name in [TEST_NORMAL_IMAGE, TEST_ROTATED_IMAGE] {
+            let jpeg = std::fs::read(name).unwrap();
+            let with_data = [jpeg.as_slice(), trailing].concat();
+            assert_eq!(
+                decode_bytes(&with_data, Path::new("a.jpg"), true).unwrap_err().kind(),
+                ErrorKind::TrailingData
+            );
+            strict_check_of("a.jpg", &with_data).unwrap();
+        }
+
+        let png = encode_rgba_as_png(vec![7; 16 * 16 * 4], 16, 16).unwrap();
+        strict_check_of("a.png", &[png.as_slice(), trailing].concat()).unwrap();
+    }
+
+    #[test]
+    fn test_strict_check_accepts_trailing_data_behind_jpeg_with_embedded_thumbnail() {
+        let jpeg = std::fs::read(TEST_NORMAL_IMAGE).unwrap();
+        let thumbnail = Image::from_u8(8, 8, ColorType::Rgb, vec![90; 8 * 8 * 3])
+            .and_then(|image| {
+                image.encode(Encode::Jpeg {
+                    quality: 80,
+                    subsampling: imagia::Subsampling::default(),
+                })
+            })
+            .unwrap();
+        let length = u16::try_from(thumbnail.len() + 2).unwrap().to_be_bytes();
+        let bytes = [
+            &jpeg[..2],
+            &[0xFF, 0xEF],
+            &length,
+            &thumbnail,
+            &jpeg[2..],
+            b"unknown data",
+        ]
+        .concat();
+        strict_check_of("a.jpg", &bytes).unwrap();
+    }
+
+    #[test]
+    fn test_strict_check_rejects_damaged_picture_with_trailing_data() {
+        let trailing = b"unknown data".as_slice();
+        let jpeg = std::fs::read(TEST_NORMAL_IMAGE).unwrap();
+        // Half of the scan is missing, but EOI is there, so only the decoder can notice it
+        let cut = [&jpeg[..jpeg.len() / 2], &[0xFF, 0xD9], trailing].concat();
+        assert_eq!(
+            decode_bytes(&cut, Path::new("a.jpg"), true).unwrap_err().kind(),
+            ErrorKind::TrailingData
+        );
+        strict_check_of("a.jpg", &cut).unwrap_err();
+
+        let mut png = encode_rgba_as_png(vec![7; 16 * 16 * 4], 16, 16).unwrap();
+        let idat = png.windows(4).position(|w| w == b"IDAT").unwrap();
+        png[idat + 6] ^= 0xFF;
+        strict_check_of("a.png", &[png.as_slice(), trailing].concat()).unwrap_err();
     }
 
     #[test]
