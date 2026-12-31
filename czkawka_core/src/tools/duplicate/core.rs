@@ -10,7 +10,6 @@ use std::{
 };
 
 use crossbeam_channel::Sender;
-use fun_time::fun_time;
 use log::debug;
 use rayon::prelude::*;
 
@@ -24,6 +23,7 @@ use crate::{
         model::{CheckingMethod, FileEntry, HashType, ToolType, WorkContinueStatus},
         progress_data::{CacheLoadPhase, DuplicateStage, ProgressData, ToolStage},
         progress_stop_handler::{ProgressThreadHandler, check_if_stop_received, prepare_thread_handler_common},
+        scope_timer::ScopeTimer,
         tool_data::{CommonData, CommonToolData},
         traits::ResultEntry,
     },
@@ -55,12 +55,12 @@ impl DuplicateFinder {
         }
     }
 
-    #[fun_time(message = "check_files_name", level = "debug")]
     pub(crate) fn check_files_name(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("check_files_name");
         let group_by_func = if self.get_params().case_sensitive_name_comparison {
             |fe: &FileEntry| {
                 fe.path
@@ -150,12 +150,12 @@ impl DuplicateFinder {
         }
     }
 
-    #[fun_time(message = "check_files_size_name", level = "debug")]
     pub(crate) fn check_files_size_name(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("check_files_size_name");
         let group_by_func = if self.get_params().case_sensitive_name_comparison {
             |fe: &FileEntry| {
                 (
@@ -258,12 +258,12 @@ impl DuplicateFinder {
         }
     }
 
-    #[fun_time(message = "check_files_size", level = "debug")]
     pub(crate) fn check_files_size(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("check_files_size");
         let result = DirTraversalBuilder::new()
             .common_data(&self.common_data)
             .group_by(|fe| fe.size)
@@ -382,8 +382,8 @@ impl DuplicateFinder {
         }
     }
 
-    #[fun_time(message = "filter_reference_folders_by_size", level = "debug")]
     fn filter_reference_folders_by_size(&mut self) {
+        let _timer = ScopeTimer::debug("filter_reference_folders_by_size");
         if self.common_data.use_reference_folders && self.get_params().check_method == CheckingMethod::Size {
             let vec = self
                 .common_data
@@ -395,7 +395,6 @@ impl DuplicateFinder {
         }
     }
 
-    #[fun_time(message = "prehash_load_cache_at_start", level = "debug")]
     fn prehash_load_cache_at_start(
         &mut self,
     ) -> (
@@ -403,6 +402,7 @@ impl DuplicateFinder {
         BTreeMap<u64, Vec<DuplicateEntry>>,
         BTreeMap<u64, Vec<DuplicateEntry>>,
     ) {
+        let _timer = ScopeTimer::debug("prehash_load_cache_at_start");
         load_and_split_cache_generalized_by_size(
             &get_duplicate_cache_file(self.get_params().hash_type, true),
             self.get_params().use_prehash_cache,
@@ -411,12 +411,12 @@ impl DuplicateFinder {
         )
     }
 
-    #[fun_time(message = "prehash_save_cache_at_exit", level = "debug")]
     fn prehash_save_cache_at_exit(
         &mut self,
         loaded_hash_map: BTreeMap<u64, Vec<DuplicateEntry>>,
         combined: &BTreeMap<u64, BTreeMap<String, Vec<DuplicateEntry>>>,
     ) {
+        let _timer = ScopeTimer::debug("prehash_save_cache_at_exit");
         if self.get_params().use_prehash_cache {
             // All results = records already cached + computed results
             let mut save_cache_to_hashmap: BTreeMap<String, DuplicateEntry> = Default::default();
@@ -450,13 +450,13 @@ impl DuplicateFinder {
         }
     }
 
-    #[fun_time(message = "prehashing", level = "debug")]
     fn prehashing(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
         pre_checked_map: &mut BTreeMap<u64, Vec<DuplicateEntry>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("prehashing");
         if self.files_with_identical_size.is_empty() {
             return WorkContinueStatus::Continue;
         }
@@ -566,7 +566,6 @@ impl DuplicateFinder {
         WorkContinueStatus::Continue
     }
 
-    #[fun_time(message = "full_hashing_load_cache_at_start", level = "debug")]
     fn full_hashing_load_cache_at_start(
         &mut self,
         pre_checked_map: BTreeMap<u64, Vec<DuplicateEntry>>,
@@ -575,6 +574,7 @@ impl DuplicateFinder {
         BTreeMap<u64, Vec<DuplicateEntry>>,
         BTreeMap<u64, Vec<DuplicateEntry>>,
     ) {
+        let _timer = ScopeTimer::debug("full_hashing_load_cache_at_start");
         load_and_split_cache_generalized_by_size(
             &get_duplicate_cache_file(self.get_params().hash_type, false),
             self.common_data.use_cache,
@@ -583,13 +583,13 @@ impl DuplicateFinder {
         )
     }
 
-    #[fun_time(message = "full_hashing_save_cache_at_exit", level = "debug")]
     fn full_hashing_save_cache_at_exit(
         &mut self,
         records_already_cached: BTreeMap<u64, Vec<DuplicateEntry>>,
         full_hash_results: &mut Vec<(u64, BTreeMap<String, Vec<DuplicateEntry>>, Vec<String>)>,
         loaded_hash_map: BTreeMap<u64, Vec<DuplicateEntry>>,
     ) {
+        let _timer = ScopeTimer::debug("full_hashing_save_cache_at_exit");
         if !self.common_data.use_cache {
             return;
         }
@@ -641,13 +641,13 @@ impl DuplicateFinder {
         self.get_text_messages_mut().extend_with_another_messages(messages);
     }
 
-    #[fun_time(message = "full_hashing", level = "debug")]
     fn full_hashing(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
         pre_checked_map: BTreeMap<u64, Vec<DuplicateEntry>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("full_hashing");
         if pre_checked_map.is_empty() {
             return WorkContinueStatus::Continue;
         }
@@ -747,8 +747,8 @@ impl DuplicateFinder {
         WorkContinueStatus::Continue
     }
 
-    #[fun_time(message = "hash_reference_folders", level = "debug")]
     fn hash_reference_folders(&mut self) {
+        let _timer = ScopeTimer::debug("hash_reference_folders");
         // Reference - only use in size, because later hash will be counted differently
         if self.common_data.use_reference_folders {
             let vec = mem::take(&mut self.files_with_identical_hashes)
@@ -800,12 +800,12 @@ impl DuplicateFinder {
         }
     }
 
-    #[fun_time(message = "check_files_hash", level = "debug")]
     pub(crate) fn check_files_hash(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("check_files_hash");
         assert_eq!(self.get_params().check_method, CheckingMethod::Hash);
 
         let mut pre_checked_map: BTreeMap<u64, Vec<DuplicateEntry>> = Default::default();

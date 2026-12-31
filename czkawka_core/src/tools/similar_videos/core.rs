@@ -2,23 +2,22 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     mem,
     sync::{Arc, atomic::AtomicBool},
+    time::Duration,
 };
 
+use audia::fingerprint::Match;
 use crossbeam_channel::Sender;
-use fun_time::fun_time;
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexSet;
 use log::debug;
 use rayon::prelude::*;
-use rusty_chromaprint::{Configuration, match_fingerprints};
-use similario_core::{
-    SignatureConfig,
-    compare::{CompareConfig, find_similar},
-    visual::{FfmpegTimeout, VideoSignature},
+use vidia::{
+    Cancel, Control, MappedFile, Threads,
+    similar::{CompareOptions, Signature, SignatureOptions, find_similar},
 };
 
 use crate::{
     common::{
-        audio_fingerprint::calc_fingerprint_and_duration,
+        audio_fingerprint::{calc_fingerprint_and_duration, matching_segments},
         cache::{
             CACHE_VERSION, CACHE_VIDEO_VERSION, load_and_split_cache_generalized_by_path,
             save_and_connect_cache_generalized_by_path,
@@ -28,6 +27,7 @@ use crate::{
         model::{ToolType, WorkContinueStatus},
         progress_data::{CacheLoadPhase, ProgressData, SimilarVideosMode, SimilarVideosStage, ToolStage},
         progress_stop_handler::{check_if_stop_received, prepare_thread_handler_common},
+        scope_timer::ScopeTimer,
         tool_data::{CommonData, CommonToolData},
         video_utils::{VIDEO_THUMBNAILS_SUBFOLDER, VideoMetadata, generate_thumbnail},
     },
@@ -45,41 +45,38 @@ impl SimilarVideos {
             videos_to_check: Default::default(),
             audio_to_check: Default::default(),
             similar_referenced_vectors: Vec::new(),
-            audio_config: Configuration::preset_test1(),
             params,
         }
     }
 
-    fn signature_config(&self) -> SignatureConfig {
-        SignatureConfig {
-            skip_secs: f64::from(self.params.skip_forward_amount),
-            window_count: self.params.window_count as usize,
-            window_secs: f64::from(self.params.duration),
-            cropdetect: self.params.crop_detect,
-            audio_fingerprint: false,
-            ffmpeg_timeout: FfmpegTimeout::default(), // TODO - in future, this may be configurable
+    fn signature_options(&self, stop_flag: &Arc<AtomicBool>) -> SignatureOptions {
+        SignatureOptions {
+            skip: Duration::from_secs_f64(f64::from(self.params.skip_forward_amount)),
+            windows: self.params.window_count as usize,
+            window_length: Duration::from_secs_f64(f64::from(self.params.duration)),
+            control: Control::from(Cancel::from_flag(Arc::clone(stop_flag))),
+            ..SignatureOptions::default()
         }
     }
 
-    fn compare_config(&self) -> CompareConfig {
-        // Map czkawka tolerance (0..=20) to similario_core tolerance (0.0..=0.5).
+    fn compare_options(&self) -> CompareOptions {
+        // Map czkawka tolerance (0..=20) to the share of differing frequencies (0.0..=0.5).
         // Tolerance 0 -> very strict; 20 -> very loose.
         let tolerance = (self.params.tolerance as f32) / 40.0;
-        CompareConfig {
+        CompareOptions {
             tolerance,
-            duration_tolerance_pct: self.params.duration_tolerance_pct,
-            min_matching_windows: self.params.min_matching_windows as f32,
-            subclip_min_match: self.params.subclip_min_match as f32,
-            ..CompareConfig::default()
+            duration_tolerance: (self.params.duration_tolerance_pct / 100.0) as f32,
+            min_match: self.params.min_matching_windows as f32,
+            ..CompareOptions::default()
         }
     }
 
-    #[fun_time(message = "check_for_similar_videos", level = "debug")]
     pub(crate) fn check_for_similar_videos(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("check_for_similar_videos");
         let result = DirTraversalBuilder::new()
             .group_by(inode)
             .stop_flag(stop_flag)
@@ -155,10 +152,10 @@ impl SimilarVideos {
     }
 
     fn check_video_file_entry(&self, mut file_entry: VideosEntry, stop_flag: &Arc<AtomicBool>) -> VideosEntry {
-        let sig_config = self.signature_config();
+        let options = self.signature_options(stop_flag);
         let path = file_entry.path.to_string_lossy().to_string();
         let signature = run_with_long_operation_warnings("similar_videos_hash_calculation", &path, || {
-            VideoSignature::from_path(&file_entry.path, &sig_config, stop_flag)
+            MappedFile::open(&file_entry.path).and_then(|file| Signature::new(&file, &options))
         });
         match signature {
             Ok(sig) => {
@@ -190,12 +187,12 @@ impl SimilarVideos {
         file_entry
     }
 
-    #[fun_time(message = "sort_videos", level = "debug")]
     pub(crate) fn sort_videos(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("sort_videos");
         if self.videos_to_check.is_empty() {
             return WorkContinueStatus::Continue;
         }
@@ -242,21 +239,20 @@ impl SimilarVideos {
 
         self.save_cache(&vec_file_entry, loaded_hash_map);
 
-        let mut hashmap_with_file_entries: IndexMap<String, VideosEntry> = Default::default();
-        let mut signatures: Vec<VideoSignature> = Vec::new();
+        let mut hashed_entries: Vec<VideosEntry> = Vec::new();
+        let mut signatures: Vec<Signature> = Vec::new();
         for file_entry in vec_file_entry {
             if file_entry.error.is_empty() {
                 if let Some(sig) = file_entry.signature.clone() {
-                    let key = sig.path.to_string_lossy().to_string();
                     signatures.push(sig);
-                    hashmap_with_file_entries.insert(key, file_entry);
+                    hashed_entries.push(file_entry);
                 }
             } else {
                 self.common_data.text_messages.warnings.push(file_entry.error);
             }
         }
 
-        self.match_groups_of_videos(&signatures, &hashmap_with_file_entries);
+        self.match_groups_of_videos(&signatures, &hashed_entries, stop_flag);
 
         // Comparing is fast, so groups are built from already hashed files even after stop; only thumbnails are skipped
         let stopped = check_if_stop_received(stop_flag)
@@ -288,12 +284,12 @@ impl SimilarVideos {
         }
     }
 
-    #[fun_time(message = "create_thumbnails", level = "debug")]
     pub(crate) fn create_thumbnails(
         &mut self,
         progress_sender: Option<&Sender<ProgressData>>,
         stop_flag: &Arc<AtomicBool>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("create_thumbnails");
         let mode = if self.params.check_audio_content {
             SimilarVideosMode::AudioContent
         } else {
@@ -371,8 +367,8 @@ impl SimilarVideos {
         WorkContinueStatus::Continue
     }
 
-    #[fun_time(message = "save_cache", level = "debug")]
     fn save_cache(&mut self, vec_file_entry: &[VideosEntry], loaded_hash_map: BTreeMap<String, VideosEntry>) {
+        let _timer = ScopeTimer::debug("save_cache");
         save_and_connect_cache_generalized_by_path(
             &get_similar_videos_cache_file(
                 self.params.skip_forward_amount,
@@ -386,7 +382,6 @@ impl SimilarVideos {
         );
     }
 
-    #[fun_time(message = "load_cache_at_start", level = "debug")]
     fn load_cache_at_start(
         &mut self,
     ) -> (
@@ -394,6 +389,7 @@ impl SimilarVideos {
         BTreeMap<String, VideosEntry>,
         BTreeMap<String, VideosEntry>,
     ) {
+        let _timer = ScopeTimer::debug("load_cache_at_start");
         load_and_split_cache_generalized_by_path(
             &get_similar_videos_cache_file(
                 self.params.skip_forward_amount,
@@ -406,14 +402,21 @@ impl SimilarVideos {
         )
     }
 
-    #[fun_time(message = "match_groups_of_videos", level = "debug")]
     fn match_groups_of_videos(
         &mut self,
-        signatures: &[VideoSignature],
-        hashmap_with_file_entries: &IndexMap<String, VideosEntry>,
+        signatures: &[Signature],
+        hashed_entries: &[VideosEntry],
+        stop_flag: &Arc<AtomicBool>,
     ) {
-        let cmp_config = self.compare_config();
-        let groups = find_similar(signatures, &cmp_config);
+        let _timer = ScopeTimer::debug("match_groups_of_videos");
+        let control = Control::from(Cancel::from_flag(Arc::clone(stop_flag)));
+        let groups = match find_similar(signatures, &self.compare_options(), &Threads::of_computer(), &control) {
+            Ok(groups) => groups,
+            Err(e) => {
+                debug!("Comparing video signatures failed: {e}");
+                return;
+            }
+        };
 
         let exclude_same_size = self.get_params().exclude_videos_with_same_size;
         let exclude_same_resolution = self.get_params().exclude_videos_with_same_resolution;
@@ -422,9 +425,8 @@ impl SimilarVideos {
             let mut temp_vector: Vec<VideosEntry> = Vec::new();
             let mut bt_size: BTreeSet<u64> = Default::default();
             let mut bt_resolution: BTreeSet<(u32, u32)> = Default::default();
-            for path in &group.files {
-                let key = path.to_string_lossy().to_string();
-                let Some(file_entry) = hashmap_with_file_entries.get(&key) else {
+            for index in std::iter::once(group.reference).chain(group.members.iter().map(|member| member.index)) {
+                let Some(file_entry) = hashed_entries.get(index) else {
                     continue;
                 };
                 if exclude_same_size && !bt_size.insert(file_entry.size) {
@@ -447,8 +449,8 @@ impl SimilarVideos {
         self.similar_vectors = collected_similar_videos;
     }
 
-    #[fun_time(message = "remove_from_reference_folders", level = "debug")]
     fn remove_from_reference_folders(&mut self) {
+        let _timer = ScopeTimer::debug("remove_from_reference_folders");
         if self.common_data.use_reference_folders {
             self.similar_referenced_vectors = self
                 .common_data
@@ -456,12 +458,12 @@ impl SimilarVideos {
                 .filter_reference_folders(mem::take(&mut self.similar_vectors));
         }
     }
-    #[fun_time(message = "calculate_audio_fingerprints", level = "debug")]
     pub(crate) fn calculate_audio_fingerprints(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("calculate_audio_fingerprints");
         if self.audio_to_check.is_empty() {
             return WorkContinueStatus::Continue;
         }
@@ -496,7 +498,6 @@ impl SimilarVideos {
             non_cached_files_to_check.len(),
             non_cached_files_to_check.values().map(|e| e.size).sum::<u64>(),
         );
-        let configuration = &self.audio_config;
 
         let non_cached_vec: Vec<_> = non_cached_files_to_check.into_iter().collect();
         let (mut vec_audio_entries, warnings): (Vec<_>, Vec<_>) = non_cached_vec
@@ -509,7 +510,7 @@ impl SimilarVideos {
 
                 let size = audio_entry.size;
                 let res = run_with_long_operation_warnings("similar_videos_audio_fingerprint", &path, || {
-                    calc_fingerprint_and_duration(&path, configuration, stop_flag)
+                    calc_fingerprint_and_duration(&path, stop_flag)
                 });
                 progress_handler.increase_size(size);
                 progress_handler.increase_items(1);
@@ -565,12 +566,12 @@ impl SimilarVideos {
         WorkContinueStatus::Continue
     }
 
-    #[fun_time(message = "compare_audio_fingerprints", level = "debug")]
     pub(crate) fn compare_audio_fingerprints(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("compare_audio_fingerprints");
         if self.audio_to_check.is_empty() {
             return WorkContinueStatus::Continue;
         }
@@ -596,7 +597,6 @@ impl SimilarVideos {
         let audio_similarity_percent = self.params.audio_similarity_percent;
         let audio_length_ratio = self.params.audio_length_ratio;
         let maximum_difference = self.params.maximum_difference;
-        let configuration = &self.audio_config;
 
         let mut similar_vectors: Vec<Vec<VideosEntry>> = Vec::new();
         let mut used_paths: IndexSet<String> = Default::default();
@@ -636,15 +636,14 @@ impl SimilarVideos {
                         return None;
                     }
 
-                    let mut segments =
-                        match match_fingerprints(&f_entry.fingerprint, &e_entry.fingerprint, configuration) {
+                    let segments =
+                        match matching_segments(&f_entry.fingerprint, &e_entry.fingerprint, 0.0, maximum_difference) {
                             Ok(s) => s,
                             Err(e) => {
-                                return Some(Err(flc!("core_error_comparing_fingerprints", reason = e.to_string())));
+                                return Some(Err(flc!("core_error_comparing_fingerprints", reason = e)));
                             }
                         };
-                    segments.retain(|s| s.score < maximum_difference);
-                    let matched_duration: f32 = segments.iter().map(|s| s.duration(configuration)).sum();
+                    let matched_duration = Match::total_duration(&segments).as_secs_f32();
                     let threshold = shorter as f32 * (audio_similarity_percent / 100.0) as f32;
                     if matched_duration >= threshold {
                         Some(Ok(e_entry))

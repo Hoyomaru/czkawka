@@ -5,12 +5,12 @@ use std::{
 };
 
 use crossbeam_channel::Sender;
-use fun_time::fun_time;
 
 use crate::{
     common::{
         model::WorkContinueStatus,
         progress_data::ProgressData,
+        scope_timer::ScopeTimer,
         tool_data::{CommonData, CommonToolData, DeleteItemType, DeleteMethod},
         traits::{AllTraits, DebugPrint, DeletingItems, PrintResults, Search},
     },
@@ -20,8 +20,8 @@ use crate::{
 impl AllTraits for Temporary {}
 
 impl Search for Temporary {
-    #[fun_time(message = "find_temporary_files", level = "info")]
     fn search(&mut self, stop_flag: &Arc<AtomicBool>, progress_sender: Option<&Sender<ProgressData>>) {
+        let _timer = ScopeTimer::info("find_temporary_files");
         let start_time = Instant::now();
 
         let () = (|| {
@@ -46,12 +46,12 @@ impl Search for Temporary {
 }
 
 impl DeletingItems for Temporary {
-    #[fun_time(message = "delete_files", level = "debug")]
     fn delete_files(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("delete_files");
         if self.get_cd().delete_method == DeleteMethod::None {
             return WorkContinueStatus::Continue;
         }

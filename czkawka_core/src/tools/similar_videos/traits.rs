@@ -5,15 +5,14 @@ use std::{
 };
 
 use crossbeam_channel::Sender;
-use fun_time::fun_time;
 use humansize::{BINARY, format_size};
 
 use crate::{
     common::{
         consts::VIDEO_FILES_EXTENSIONS,
-        ffmpeg_utils::ensure_ffmpeg_programs_available,
         model::{CheckingMethod, WorkContinueStatus},
         progress_data::ProgressData,
+        scope_timer::ScopeTimer,
         tool_data::{CommonData, CommonToolData, DeleteItemType, DeleteMethod},
         traits::{AllTraits, DebugPrint, DeletingItems, PrintResults, Search},
     },
@@ -26,13 +25,13 @@ use crate::{
 impl AllTraits for SimilarVideos {}
 
 impl Search for SimilarVideos {
-    #[fun_time(message = "find_similar_videos", level = "info")]
     fn search(&mut self, stop_flag: &Arc<AtomicBool>, progress_sender: Option<&Sender<ProgressData>>) {
+        let _timer = ScopeTimer::info("find_similar_videos");
         let start_time = Instant::now();
 
         let () = (|| {
             if self.params.check_audio_content {
-                // Audio fingerprint mode - no need for ffmpeg
+                // Audio fingerprint mode
                 if self.prepare_items(Some(VIDEO_FILES_EXTENSIONS)).is_err() {
                     return;
                 }
@@ -55,11 +54,6 @@ impl Search for SimilarVideos {
                     return;
                 }
             } else {
-                // Visual similarity mode (existing behaviour, requires ffmpeg)
-                if !ensure_ffmpeg_programs_available(&mut self.common_data.text_messages) {
-                    return;
-                }
-
                 if self.prepare_items(Some(VIDEO_FILES_EXTENSIONS)).is_err() {
                     return;
                 }
@@ -88,12 +82,12 @@ impl Search for SimilarVideos {
 }
 
 impl DeletingItems for SimilarVideos {
-    #[fun_time(message = "delete_files", level = "debug")]
     fn delete_files(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("delete_files");
         if self.get_cd().delete_method == DeleteMethod::None {
             return WorkContinueStatus::Continue;
         }

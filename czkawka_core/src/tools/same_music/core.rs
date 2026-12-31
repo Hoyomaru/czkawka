@@ -1,35 +1,32 @@
 use std::{
     collections::BTreeMap,
-    fs::File,
-    mem, panic,
+    mem,
+    panic::{self, AssertUnwindSafe},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
-use crossbeam_channel::Sender;
-use fun_time::fun_time;
-use indexmap::IndexSet;
-use lofty::{
-    file::{AudioFile, TaggedFileExt},
-    prelude::*,
-    read_from,
-    tag::Tag,
+use audia::{
+    Cancel, Control, ErrorKind, FileSource, overview,
+    tags::{TagKey, TagOptions},
 };
+use crossbeam_channel::Sender;
+use indexmap::IndexSet;
 use log::{debug, error};
 use rayon::prelude::*;
-use rusty_chromaprint::{Configuration, match_fingerprints};
 
 use crate::{
     common::{
-        audio_fingerprint::calc_fingerprint_and_duration,
+        audio_fingerprint::{calc_fingerprint_and_duration, matching_segments},
         cache::{CACHE_VERSION, load_and_split_cache_generalized_by_path, save_and_connect_cache_generalized_by_path},
         create_crash_message,
         dir_traversal::{DirTraversalBuilder, DirTraversalResult},
         model::{CheckingMethod, ToolType, WorkContinueStatus},
         progress_data::{CacheLoadPhase, ProgressData, SameMusicMode, SameMusicStage, ToolStage},
         progress_stop_handler::{check_if_stop_received, prepare_thread_handler_common},
+        scope_timer::ScopeTimer,
         tool_data::CommonToolData,
         traits::ResultEntry,
     },
@@ -46,17 +43,16 @@ impl SameMusic {
             duplicated_music_entries: Vec::new(),
             music_to_check: Default::default(),
             duplicated_music_entries_referenced: Vec::new(),
-            hash_preset_config: Configuration::preset_test1(), // TODO allow to change this and move to parameters
             params,
         }
     }
 
-    #[fun_time(message = "check_files", level = "debug")]
     pub(crate) fn check_files(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("check_files");
         let result = DirTraversalBuilder::new()
             .group_by(|_fe| ())
             .stop_flag(stop_flag)
@@ -84,7 +80,6 @@ impl SameMusic {
         }
     }
 
-    #[fun_time(message = "load_cache", level = "debug")]
     fn load_cache(
         &mut self,
         checking_tags: bool,
@@ -93,6 +88,7 @@ impl SameMusic {
         BTreeMap<String, MusicEntry>,
         BTreeMap<String, MusicEntry>,
     ) {
+        let _timer = ScopeTimer::debug("load_cache");
         load_and_split_cache_generalized_by_path(
             &get_similar_music_cache_file(checking_tags),
             mem::take(&mut self.music_to_check),
@@ -100,13 +96,13 @@ impl SameMusic {
         )
     }
 
-    #[fun_time(message = "save_cache", level = "debug")]
     fn save_cache(
         &mut self,
         vec_file_entry: &[MusicEntry],
         loaded_hash_map: BTreeMap<String, MusicEntry>,
         checking_tags: bool,
     ) {
+        let _timer = ScopeTimer::debug("save_cache");
         save_and_connect_cache_generalized_by_path(
             &get_similar_music_cache_file(checking_tags),
             vec_file_entry,
@@ -115,12 +111,12 @@ impl SameMusic {
         );
     }
 
-    #[fun_time(message = "calculate_fingerprint", level = "debug")]
     pub(crate) fn calculate_fingerprint(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("calculate_fingerprint");
         if self.music_entries.is_empty() {
             return WorkContinueStatus::Continue;
         }
@@ -170,8 +166,6 @@ impl SameMusic {
             non_cached_files_to_check.len(),
             non_cached_files_to_check.values().map(|e| e.size).sum::<u64>(),
         );
-        let configuration = &self.hash_preset_config;
-
         let non_cached_files_to_check = non_cached_files_to_check.into_iter().collect::<Vec<_>>();
 
         debug!("calculate_fingerprint - starting fingerprinting");
@@ -183,7 +177,7 @@ impl SameMusic {
                     return None;
                 }
 
-                let res = calc_fingerprint_and_duration(path, configuration, stop_flag);
+                let res = calc_fingerprint_and_duration(path, stop_flag);
                 progress_handler.increase_size(music_entry.size);
                 progress_handler.increase_items(1);
 
@@ -223,12 +217,12 @@ impl SameMusic {
         WorkContinueStatus::Continue
     }
 
-    #[fun_time(message = "read_tags", level = "debug")]
     pub(crate) fn read_tags(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("read_tags");
         if self.music_to_check.is_empty() {
             return WorkContinueStatus::Continue;
         }
@@ -269,7 +263,7 @@ impl SameMusic {
                     return None;
                 }
 
-                let res = read_single_file_tags(&path, music_entry);
+                let res = read_single_file_tags(&path, music_entry, stop_flag);
                 progress_handler.increase_items(1);
                 Some(res)
             })
@@ -300,8 +294,8 @@ impl SameMusic {
         WorkContinueStatus::Continue
     }
 
-    #[fun_time(message = "check_for_duplicate_tags", level = "debug")]
     pub(crate) fn check_for_duplicate_tags(&mut self, progress_sender: Option<&Sender<ProgressData>>) {
+        let _timer = ScopeTimer::debug("check_for_duplicate_tags");
         if self.music_entries.is_empty() {
             return;
         }
@@ -340,7 +334,7 @@ impl SameMusic {
         ];
         for (flag, get_item, approximate_comparison) in tag_checks {
             if (self.params.music_similarity & flag) == flag {
-                old_duplicates = self.check_music_item(
+                old_duplicates = Self::check_music_item(
                     old_duplicates,
                     progress_handler.items_counter(),
                     get_item,
@@ -471,7 +465,6 @@ impl SameMusic {
     ) -> Option<Vec<Vec<MusicEntry>>> {
         let mut used_paths: IndexSet<String> = Default::default();
 
-        let configuration = &self.hash_preset_config;
         let minimum_segment_duration = self.params.minimum_segment_duration;
         let maximum_difference = self.params.maximum_difference;
 
@@ -495,16 +488,17 @@ impl SameMusic {
                     if used_paths.contains(&e_string) || e_string == f_string {
                         return None;
                     }
-                    let mut segments =
-                        match match_fingerprints(&f_entry.fingerprint, &e_entry.fingerprint, configuration) {
-                            Ok(segments) => segments,
-                            Err(e) => {
-                                return Some(Err(flc!("core_error_comparing_fingerprints", reason = e.to_string())));
-                            }
-                        };
-                    segments.retain(|s| {
-                        s.duration(configuration) > minimum_segment_duration && s.score <= maximum_difference
-                    });
+                    let segments = match matching_segments(
+                        &f_entry.fingerprint,
+                        &e_entry.fingerprint,
+                        minimum_segment_duration,
+                        maximum_difference,
+                    ) {
+                        Ok(segments) => segments,
+                        Err(e) => {
+                            return Some(Err(flc!("core_error_comparing_fingerprints", reason = e)));
+                        }
+                    };
                     if segments.is_empty() {
                         None
                     } else {
@@ -534,12 +528,12 @@ impl SameMusic {
         Some(duplicated_music_entries)
     }
 
-    #[fun_time(message = "check_for_duplicate_fingerprints", level = "debug")]
     pub(crate) fn check_for_duplicate_fingerprints(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("check_for_duplicate_fingerprints");
         if self.music_entries.is_empty() {
             return WorkContinueStatus::Continue;
         }
@@ -606,14 +600,13 @@ impl SameMusic {
         WorkContinueStatus::Continue
     }
 
-    #[fun_time(message = "check_music_item", level = "debug")]
     fn check_music_item(
-        &self,
         old_duplicates: Vec<Vec<MusicEntry>>,
         items_counter: &Arc<AtomicUsize>,
         get_item: fn(&MusicEntry) -> String,
         approximate_comparison: bool,
     ) -> Vec<Vec<MusicEntry>> {
+        let _timer = ScopeTimer::debug("check_music_item");
         let mut new_duplicates: Vec<_> = Default::default();
         let old_duplicates_len = old_duplicates.len();
         for vec_file_entry in old_duplicates {
@@ -639,93 +632,38 @@ impl SameMusic {
     }
 }
 
-const YEAR_DIGITS: usize = 4;
-
-// FLAC DATE and ID3v2 TDRC/TYER land in RecordingDate and may hold a full date, so only the year is kept
-fn read_year(tag: &Tag) -> Option<String> {
-    let value = tag
-        .get_string(ItemKey::Year)
-        .filter(|v| !v.trim().is_empty())
-        .or_else(|| tag.get_string(ItemKey::RecordingDate))?
-        .trim();
-    Some(normalize_year(value))
-}
-
-fn normalize_year(value: &str) -> String {
-    match value.get(..YEAR_DIGITS) {
-        Some(prefix) if prefix.bytes().all(|b| b.is_ascii_digit()) => prefix.to_string(),
-        _ => value.to_string(),
-    }
-}
-
-fn read_single_file_tags(path: &str, mut music_entry: MusicEntry) -> Option<MusicEntry> {
-    let Ok(mut file) = File::open(path) else {
-        return None;
+fn read_single_file_tags(path: &str, mut music_entry: MusicEntry, stop_flag: &Arc<AtomicBool>) -> Option<MusicEntry> {
+    let options = TagOptions {
+        control: Control {
+            cancel: Cancel::from_flag(Arc::clone(stop_flag)),
+            ..Control::default()
+        },
+        ..TagOptions::default()
     };
 
-    let Ok(possible_tagged_file) = panic::catch_unwind(move || read_from(&mut file).ok()) else {
-        let message = create_crash_message("Lofty", path, "https://github.com/Serial-ATA/lofty-rs");
-        error!("{message}");
-        return None;
+    let found = match panic::catch_unwind(AssertUnwindSafe(|| {
+        FileSource::open(path).and_then(|source| overview(source, &options))
+    })) {
+        Ok(Ok(found)) => found,
+        Ok(Err(error)) if matches!(error.kind(), ErrorKind::Io | ErrorKind::Cancelled) => return None,
+        Ok(Err(_)) => return Some(music_entry),
+        Err(_) => {
+            let message = create_crash_message("Audia", path, "https://github.com/qarmin/rust-multimedia");
+            error!("{message}");
+            return None;
+        }
     };
 
-    let Some(tagged_file) = possible_tagged_file else {
-        return Some(music_entry);
+    let text = |key: &TagKey| found.tags.get(key).unwrap_or_default().to_string();
+    music_entry.track_title = text(&TagKey::Title);
+    music_entry.track_artist = text(&TagKey::Artist);
+    music_entry.genre = text(&TagKey::Genre);
+    music_entry.year = found.tags.year().unwrap_or_default().to_string();
+    music_entry.bitrate = found.kilobits().unwrap_or(0);
+    music_entry.length = match found.duration() {
+        Some(duration) if !duration.is_zero() => duration.as_secs().max(1) as u32,
+        _ => 0,
     };
-
-    let properties = tagged_file.properties();
-
-    let mut track_title = String::new();
-    let mut track_artist = String::new();
-    let mut year = String::new();
-    let mut genre = String::new();
-
-    let bitrate = properties.audio_bitrate().unwrap_or(0);
-
-    if let Some(tag) = tagged_file.primary_tag() {
-        track_title = tag.get_string(ItemKey::TrackTitle).unwrap_or_default().to_string();
-        track_artist = tag.get_string(ItemKey::TrackArtist).unwrap_or_default().to_string();
-        year = read_year(tag).unwrap_or_default();
-        genre = tag.get_string(ItemKey::Genre).unwrap_or_default().to_string();
-    }
-
-    for tag in tagged_file.tags() {
-        if track_title.is_empty()
-            && let Some(tag_value) = tag.get_string(ItemKey::TrackTitle)
-        {
-            track_title = tag_value.to_string();
-        }
-        if track_artist.is_empty()
-            && let Some(tag_value) = tag.get_string(ItemKey::TrackArtist)
-        {
-            track_artist = tag_value.to_string();
-        }
-        if year.is_empty()
-            && let Some(tag_value) = read_year(tag)
-        {
-            year = tag_value;
-        }
-        if genre.is_empty()
-            && let Some(tag_value) = tag.get_string(ItemKey::Genre)
-        {
-            genre = tag_value.to_string();
-        }
-    }
-
-    let length_milliseconds = properties.duration().as_millis();
-    let length_in_seconds = if length_milliseconds == 0 {
-        0
-    } else {
-        let secs = properties.duration().as_secs() as u32;
-        if secs == 0 { 1 } else { secs }
-    };
-
-    music_entry.track_title = track_title;
-    music_entry.track_artist = track_artist;
-    music_entry.year = year;
-    music_entry.length = length_in_seconds;
-    music_entry.genre = genre;
-    music_entry.bitrate = bitrate;
 
     Some(music_entry)
 }
@@ -826,25 +764,6 @@ pub fn get_similar_music_cache_file(checking_tags: bool) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_normalize_year() {
-        assert_eq!(normalize_year("2019-05-03"), "2019");
-        assert_eq!(normalize_year("2019"), "2019");
-        assert_eq!(normalize_year("19"), "19");
-        assert_eq!(normalize_year("unknown"), "unknown");
-    }
-
-    #[test]
-    fn test_read_year_falls_back_to_recording_date() {
-        use lofty::tag::TagType;
-
-        let mut tag = Tag::new(TagType::VorbisComments);
-        assert_eq!(read_year(&tag), None);
-        tag.insert_text(ItemKey::RecordingDate, "2022-01-02".to_string());
-        assert_eq!(read_year(&tag).as_deref(), Some("2022"));
-        tag.insert_text(ItemKey::Year, "2020".to_string());
-        assert_eq!(read_year(&tag).as_deref(), Some("2020"));
-    }
     #[test]
     fn test_simplified_names() {
         let cases = [

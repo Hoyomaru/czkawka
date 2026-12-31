@@ -6,10 +6,11 @@ use std::{
 };
 
 use crossbeam_channel::Sender;
-use fun_time::fun_time;
 use serde::Serialize;
 
-use crate::common::{model::WorkContinueStatus, progress_data::ProgressData, tool_data::CommonData};
+use crate::common::{
+    model::WorkContinueStatus, progress_data::ProgressData, scope_timer::ScopeTimer, tool_data::CommonData,
+};
 
 pub trait DebugPrint {
     fn debug_print(&self);
@@ -61,8 +62,8 @@ pub trait PrintResults: CommonData {
 
     fn write_results<T: Write>(&self, writer: &mut T) -> std::io::Result<()>;
 
-    #[fun_time(message = "print_results_to_output", level = "debug")]
     fn print_results_to_output(&self) {
+        let _timer = ScopeTimer::debug("print_results_to_output");
         let stdout = std::io::stdout();
         let mut handle = stdout.lock();
         // Panics here are allowed, because it is used only in CLI
@@ -70,8 +71,8 @@ pub trait PrintResults: CommonData {
         handle.flush().expect("Error while flushing stdout");
     }
 
-    #[fun_time(message = "print_results_to_file", level = "debug")]
     fn print_results_to_file(&self, file_name: &str) -> std::io::Result<()> {
+        let _timer = ScopeTimer::debug("print_results_to_file");
         let file_name: String = match file_name {
             "" => "results.txt".to_string(),
             k => k.to_string(),
@@ -84,8 +85,8 @@ pub trait PrintResults: CommonData {
         Ok(())
     }
 
-    #[fun_time(message = "print_results_to_writer", level = "debug")]
     fn print_results_to_writer<T: Write>(&self, writer: &mut T) -> std::io::Result<()> {
+        let _timer = ScopeTimer::debug("print_results_to_writer");
         self.write_results(writer)
     }
 
@@ -104,24 +105,24 @@ pub trait PrintResults: CommonData {
         }
     }
 
-    #[fun_time(message = "save_results_to_file_as_json_pretty", level = "debug")]
     fn save_results_to_file_as_json_pretty<T: Serialize + std::fmt::Debug>(
         &self,
         file_name: &str,
         item_to_serialize: &T,
     ) -> std::io::Result<()> {
+        let _timer = ScopeTimer::debug("save_results_to_file_as_json_pretty");
         let file_handler = File::create(file_name)?;
         let mut writer = BufWriter::new(file_handler);
         serde_json::to_writer_pretty(&mut writer, item_to_serialize)?;
         Ok(())
     }
 
-    #[fun_time(message = "save_results_to_file_as_json_compact", level = "debug")]
     fn save_results_to_file_as_json_compact<T: Serialize + std::fmt::Debug>(
         &self,
         file_name: &str,
         item_to_serialize: &T,
     ) -> std::io::Result<()> {
+        let _timer = ScopeTimer::debug("save_results_to_file_as_json_compact");
         let file_handler = File::create(file_name)?;
         let mut writer = BufWriter::new(file_handler);
         serde_json::to_writer(&mut writer, item_to_serialize)?;

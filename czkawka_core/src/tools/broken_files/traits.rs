@@ -5,20 +5,19 @@ use std::{
 };
 
 use crossbeam_channel::Sender;
-use fun_time::fun_time;
 
 use crate::{
     common::{
         consts::{
-            AUDIO_FILES_CONTENT_EXTENSIONS, BZ2_FILES_EXTENSIONS, FONT_FILES_EXTENSIONS, GZ_FILES_EXTENSIONS,
+            AUDIO_FILES_EXTENSIONS, BZ2_FILES_EXTENSIONS, FONT_FILES_EXTENSIONS, GZ_FILES_EXTENSIONS,
             JSON_FILES_EXTENSIONS, PDF_FILES_EXTENSIONS, SEVENZ_FILES_EXTENSIONS, SVG_FILES_EXTENSIONS,
             TAR_FILES_EXTENSIONS, TOML_FILES_EXTENSIONS, VIDEO_FILES_EXTENSIONS, XML_FILES_EXTENSIONS,
             XZ_FILES_EXTENSIONS, YAML_FILES_EXTENSIONS, ZIP_FILES_EXTENSIONS, ZST_FILES_EXTENSIONS,
         },
-        ffmpeg_utils::ensure_ffmpeg_programs_available,
         image_extensions::BROKEN_IMAGE_FILES_EXTENSIONS,
         model::WorkContinueStatus,
         progress_data::ProgressData,
+        scope_timer::ScopeTimer,
         tool_data::{CommonData, CommonToolData, DeleteItemType, DeleteMethod},
         traits::{AllTraits, DebugPrint, DeletingItems, PrintResults, Search},
     },
@@ -29,21 +28,14 @@ use crate::{
 impl AllTraits for BrokenFiles {}
 
 impl Search for BrokenFiles {
-    #[fun_time(message = "find_broken_files", level = "info")]
     fn search(&mut self, stop_flag: &Arc<AtomicBool>, progress_sender: Option<&Sender<ProgressData>>) {
+        let _timer = ScopeTimer::info("find_broken_files");
         let start_time = Instant::now();
 
         let () = (|| {
-            let video_types = CheckedTypes::VIDEO_FFPROBE | CheckedTypes::VIDEO_FFMPEG;
-            if self.params.checked_types.intersects(video_types)
-                && !ensure_ffmpeg_programs_available(&mut self.common_data.text_messages)
-            {
-                return;
-            }
-
             let simple_mappings: &[(CheckedTypes, &[&str])] = &[
                 (CheckedTypes::PDF, PDF_FILES_EXTENSIONS),
-                (CheckedTypes::AUDIO, AUDIO_FILES_CONTENT_EXTENSIONS),
+                (CheckedTypes::AUDIO, AUDIO_FILES_EXTENSIONS),
                 (CheckedTypes::IMAGE, BROKEN_IMAGE_FILES_EXTENSIONS),
             ];
             let mut extensions: Vec<&str> = simple_mappings
@@ -75,7 +67,11 @@ impl Search for BrokenFiles {
                 extensions.extend_from_slice(SVG_FILES_EXTENSIONS);
             }
 
-            if self.get_params().checked_types.intersects(video_types) {
+            if self
+                .get_params()
+                .checked_types
+                .intersects(CheckedTypes::VIDEO_STRUCTURE | CheckedTypes::VIDEO_FULL)
+            {
                 extensions.extend_from_slice(VIDEO_FILES_EXTENSIONS);
             }
 
@@ -147,12 +143,12 @@ impl PrintResults for BrokenFiles {
     }
 }
 impl DeletingItems for BrokenFiles {
-    #[fun_time(message = "delete_files", level = "debug")]
     fn delete_files(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("delete_files");
         match self.common_data.delete_method {
             DeleteMethod::Delete => self.delete_simple_elements_and_add_to_messages(
                 stop_flag,

@@ -10,7 +10,6 @@ use std::{
 
 use bincode::Options;
 use crossbeam_channel::Sender;
-use fun_time::fun_time;
 use log::{debug, error};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -23,6 +22,7 @@ use crate::{
             CACHE_VIDEO_OPTIMIZE_VERSION, CACHE_VIDEO_VERSION, CLEANING_TIMESTAMPS_FILE, MEMORY_LIMIT,
         },
         config_cache_path::get_config_cache_path,
+        scope_timer::ScopeTimer,
         traits::ResultEntry,
     },
     tools::{
@@ -207,8 +207,9 @@ impl CacheType {
             && filename.ends_with(&format!("_{CACHE_IMAGE_VERSION}.bin"))
         {
             Some(Self::SimilarImages)
-        } else if filename.starts_with(&format!("cache_similar_videos_{CACHE_VIDEO_VERSION}__"))
-            && filename.ends_with(".bin")
+        } else if (filename.starts_with(&format!("cache_similar_videos_{CACHE_VIDEO_VERSION}__"))
+            && filename.ends_with(".bin"))
+            || filename == format!("cache_similar_videos_audio_{CACHE_VERSION}.bin")
         {
             Some(Self::SimilarVideos)
         } else if filename == format!("cache_broken_files_{CACHE_BROKEN_FILES_VERSION}.bin") {
@@ -227,11 +228,11 @@ impl CacheType {
     }
 }
 
-#[fun_time(message = "clean_all_cache_files", level = "debug")]
 pub fn clean_all_cache_files(
     stop_flag: &Arc<AtomicBool>,
     cache_progress_sender: Option<&Sender<CacheProgressCleaning>>,
 ) -> Result<CacheCleaningStatistics, String> {
+    let _timer = ScopeTimer::debug("clean_all_cache_files");
     let mut stats = CacheCleaningStatistics::default();
 
     let Some(config_cache_path) = get_config_cache_path() else {
@@ -666,6 +667,10 @@ mod tests {
         ));
         assert!(matches!(
             CacheType::from_filename(&format!("cache_similar_videos_{CACHE_VIDEO_VERSION}__10.bin")),
+            Some(CacheType::SimilarVideos)
+        ));
+        assert!(matches!(
+            CacheType::from_filename(&format!("cache_similar_videos_audio_{CACHE_VERSION}.bin")),
             Some(CacheType::SimilarVideos)
         ));
         assert!(matches!(

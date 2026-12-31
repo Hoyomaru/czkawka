@@ -5,12 +5,12 @@ use std::{
 };
 
 use crossbeam_channel::Sender;
-use fun_time::fun_time;
 
 use crate::{
     common::{
         model::WorkContinueStatus,
         progress_data::ProgressData,
+        scope_timer::ScopeTimer,
         tool_data::{CommonData, CommonToolData, DeleteItemType, DeleteMethod},
         traits::{AllTraits, DebugPrint, DeletingItems, FixingItems, PrintResults, Search},
     },
@@ -20,8 +20,8 @@ use crate::{
 impl AllTraits for BadExtensions {}
 
 impl Search for BadExtensions {
-    #[fun_time(message = "find_bad_extensions_files", level = "info")]
     fn search(&mut self, stop_flag: &Arc<AtomicBool>, progress_sender: Option<&Sender<ProgressData>>) {
+        let _timer = ScopeTimer::info("find_bad_extensions_files");
         let start_time = Instant::now();
 
         let () = (|| {
@@ -66,13 +66,13 @@ impl DeletingItems for BadExtensions {
 impl FixingItems for BadExtensions {
     type FixParams = BadExtensionsFixParams;
 
-    #[fun_time(message = "fix_items", level = "debug")]
     fn fix_items(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         _progress_sender: Option<&Sender<ProgressData>>,
         fix_params: Self::FixParams,
     ) {
+        let _timer = ScopeTimer::debug("fix_items");
         self.fix_bad_extensions(fix_params, stop_flag);
     }
 }

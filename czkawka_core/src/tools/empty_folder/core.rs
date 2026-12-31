@@ -5,7 +5,6 @@ use std::{
 };
 
 use crossbeam_channel::Sender;
-use fun_time::fun_time;
 use indexmap::IndexMap;
 use log::debug;
 use rayon::prelude::*;
@@ -18,6 +17,7 @@ use crate::{
         model::{ToolType, WorkContinueStatus},
         progress_data::{ProgressData, ToolStage},
         progress_stop_handler::{check_if_stop_received, prepare_thread_handler_common},
+        scope_timer::ScopeTimer,
         tool_data::CommonToolData,
     },
     tools::empty_folder::{EmptyFolder, FolderEmptiness, FolderEntry, Info},
@@ -59,12 +59,12 @@ impl EmptyFolder {
         self.information.number_of_empty_folders = self.empty_folder_list.len();
     }
 
-    #[fun_time(message = "check_for_empty_folders", level = "debug")]
     pub(crate) fn check_for_empty_folders(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("check_for_empty_folders");
         let mut folders_to_check: Vec<PathBuf> = self.common_data.directories.included_directories.clone();
 
         let progress_handler = prepare_thread_handler_common(progress_sender, ToolStage::CollectingFolders, 0, 0);

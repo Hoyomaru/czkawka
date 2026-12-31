@@ -1,13 +1,13 @@
 use std::sync::{Arc, atomic::AtomicBool};
 
 use crossbeam_channel::Sender;
-use fun_time::fun_time;
 
 use crate::{
     common::{
         model::{CheckingMethod, ToolType, WorkContinueStatus},
         progress_data::{ProgressData, ToolStage},
         progress_stop_handler::{check_if_stop_received, prepare_thread_handler_common},
+        scope_timer::ScopeTimer,
         tool_data::CommonToolData,
     },
     tools::{
@@ -30,12 +30,12 @@ impl FileSearch {
         }
     }
 
-    #[fun_time(message = "scan_file_search", level = "debug")]
     pub(crate) fn scan_file_search(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("scan_file_search");
         let directories = &self.common_data.directories;
         let roots = directories
             .included_directories

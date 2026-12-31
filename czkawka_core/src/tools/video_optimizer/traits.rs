@@ -5,15 +5,14 @@ use std::{
 };
 
 use crossbeam_channel::Sender;
-use fun_time::fun_time;
 use humansize::{BINARY, format_size};
 
 use crate::{
     common::{
         consts::VIDEO_FILES_EXTENSIONS,
-        ffmpeg_utils::ensure_ffmpeg_programs_available,
         model::WorkContinueStatus,
         progress_data::ProgressData,
+        scope_timer::ScopeTimer,
         tool_data::{CommonData, CommonToolData},
         traits::{AllTraits, DebugPrint, DeletingItems, FixingItems, PrintResults, Search},
     },
@@ -23,25 +22,25 @@ use crate::{
 impl AllTraits for VideoOptimizer {}
 
 impl DeletingItems for VideoOptimizer {
-    #[fun_time(message = "delete_files", level = "debug")]
     fn delete_files(
         &mut self,
         _stop_flag: &Arc<AtomicBool>,
         _progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("delete_files");
         unreachable!("VideoOptimizer does not support deleting files");
     }
 }
 
 impl FixingItems for VideoOptimizer {
     type FixParams = VideoOptimizerFixParams;
-    #[fun_time(message = "fix_items", level = "debug")]
     fn fix_items(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
         fix_params: Self::FixParams,
     ) {
+        let _timer = ScopeTimer::debug("fix_items");
         self.fix_files(stop_flag, progress_sender, fix_params);
     }
 }
@@ -159,15 +158,11 @@ impl PrintResults for VideoOptimizer {
 }
 
 impl Search for VideoOptimizer {
-    #[fun_time(message = "scan_media_files", level = "info")]
     fn search(&mut self, stop_flag: &Arc<AtomicBool>, progress_sender: Option<&Sender<ProgressData>>) {
+        let _timer = ScopeTimer::info("scan_media_files");
         let start_time = Instant::now();
 
         let () = (|| {
-            if !ensure_ffmpeg_programs_available(&mut self.common_data.text_messages) {
-                return;
-            }
-
             if self.prepare_items(Some(VIDEO_FILES_EXTENSIONS)).is_err() {
                 return;
             }

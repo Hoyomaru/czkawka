@@ -6,7 +6,6 @@ use std::{
 };
 
 use crossbeam_channel::Sender;
-use fun_time::fun_time;
 use humansize::{BINARY, format_size};
 use serde::Serialize;
 
@@ -14,6 +13,7 @@ use crate::{
     common::{
         model::WorkContinueStatus,
         progress_data::ProgressData,
+        scope_timer::ScopeTimer,
         tool_data::{CommonData, CommonToolData},
         traits::{AllTraits, DebugPrint, DeletingItems, PrintResults, Search},
     },
@@ -108,8 +108,8 @@ impl PrintResults for FileSearch {
 }
 
 impl Search for FileSearch {
-    #[fun_time(message = "find_file_search", level = "info")]
     fn search(&mut self, stop_flag: &Arc<AtomicBool>, progress_sender: Option<&Sender<ProgressData>>) {
+        let _timer = ScopeTimer::info("find_file_search");
         let start_time = Instant::now();
 
         let () = (|| {

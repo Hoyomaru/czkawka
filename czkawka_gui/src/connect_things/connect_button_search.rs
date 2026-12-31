@@ -10,8 +10,8 @@ use std::{
 use crossbeam_channel::Sender;
 use czkawka_core::{
     common::{
-        consts::DEFAULT_THREAD_SIZE, model::CheckingMethod, progress_data::ProgressData, tool_data::CommonData,
-        traits::Search,
+        consts::DEFAULT_THREAD_SIZE, model::CheckingMethod, progress_data::ProgressData, scope_timer::ScopeTimer,
+        tool_data::CommonData, traits::Search,
     },
     tools::{
         bad_extensions::{BadExtensions, BadExtensionsParameters},
@@ -31,7 +31,6 @@ use czkawka_core::{
         temporary::Temporary,
     },
 };
-use fun_time::fun_time;
 use gtk4::{Grid, prelude::*};
 
 use crate::{
@@ -679,7 +678,7 @@ fn broken_files_search(
         checked_types |= CheckedTypes::ARCHIVE;
     }
     if check_button_broken_files_video.is_active() {
-        checked_types |= CheckedTypes::VIDEO_FFPROBE | CheckedTypes::VIDEO_FFMPEG;
+        checked_types |= CheckedTypes::VIDEO_STRUCTURE | CheckedTypes::VIDEO_FULL;
     }
 
     if checked_types == CheckedTypes::NONE {
@@ -941,8 +940,8 @@ where
     component.set_hide_hard_links(loaded_commons.hide_hard_links);
 }
 
-#[fun_time(message = "clean_tree_view", level = "debug")]
 fn clean_tree_view(tree_view: &gtk4::TreeView) {
+    let _timer = ScopeTimer::debug("clean_tree_view");
     let list_store = tree_view.get_model();
     let mut all_iters: Vec<gtk4::TreeIter> = Vec::new();
     iter_list(&list_store, |_m, i| {

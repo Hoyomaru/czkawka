@@ -10,7 +10,6 @@ use std::{
 };
 
 use crossbeam_channel::Sender;
-use fun_time::fun_time;
 use log::debug;
 use rayon::prelude::*;
 
@@ -22,6 +21,7 @@ use crate::{
         model::{CheckingMethod, FileEntry, ToolType},
         progress_data::{ProgressData, ToolStage},
         progress_stop_handler::{check_if_stop_received, prepare_thread_handler_common},
+        scope_timer::ScopeTimer,
         tool_data::CommonToolData,
     },
     flc,
@@ -227,8 +227,8 @@ where
     F: Fn(&FileEntry) -> T,
     T: Ord + PartialOrd,
 {
-    #[fun_time(message = "run(collecting files/dirs)", level = "debug")]
     pub(crate) fn run(self) -> DirTraversalResult<T> {
+        let _timer = ScopeTimer::debug("run(collecting files/dirs)");
         assert_ne!(self.tool_type, ToolType::None, "Tool type cannot be None");
 
         let mut all_warnings = Vec::new();

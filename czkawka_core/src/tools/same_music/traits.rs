@@ -5,13 +5,13 @@ use std::{
 };
 
 use crossbeam_channel::Sender;
-use fun_time::fun_time;
 
 use crate::{
     common::{
-        consts::{AUDIO_FILES_CONTENT_EXTENSIONS, AUDIO_FILES_TAGS_EXTENSIONS},
+        consts::AUDIO_FILES_EXTENSIONS,
         model::{CheckingMethod, WorkContinueStatus},
         progress_data::ProgressData,
+        scope_timer::ScopeTimer,
         tool_data::{CommonData, CommonToolData, DeleteItemType, DeleteMethod},
         traits::{AllTraits, DebugPrint, DeletingItems, PrintResults, Search},
     },
@@ -24,17 +24,12 @@ use crate::{
 impl AllTraits for SameMusic {}
 
 impl Search for SameMusic {
-    #[fun_time(message = "find_same_music", level = "info")]
     fn search(&mut self, stop_flag: &Arc<AtomicBool>, progress_sender: Option<&Sender<ProgressData>>) {
+        let _timer = ScopeTimer::info("find_same_music");
         let start_time = Instant::now();
 
         let () = (|| {
-            let audio_extensions = match self.params.check_type {
-                CheckingMethod::AudioTags => AUDIO_FILES_TAGS_EXTENSIONS,
-                CheckingMethod::AudioContent => AUDIO_FILES_CONTENT_EXTENSIONS,
-                _ => unreachable!(),
-            };
-            if self.prepare_items(Some(audio_extensions)).is_err() {
+            if self.prepare_items(Some(AUDIO_FILES_EXTENSIONS)).is_err() {
                 return;
             }
             self.common_data.use_reference_folders = !self.common_data.directories.reference_directories.is_empty()
@@ -200,12 +195,12 @@ impl CommonData for SameMusic {
 }
 
 impl DeletingItems for SameMusic {
-    #[fun_time(message = "delete_files", level = "debug")]
     fn delete_files(
         &mut self,
         stop_flag: &Arc<AtomicBool>,
         progress_sender: Option<&Sender<ProgressData>>,
     ) -> WorkContinueStatus {
+        let _timer = ScopeTimer::debug("delete_files");
         if self.get_cd().delete_method == DeleteMethod::None {
             return WorkContinueStatus::Continue;
         }
